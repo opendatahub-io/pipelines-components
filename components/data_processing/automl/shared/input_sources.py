@@ -5,7 +5,7 @@ from S3. Parquet input support needs the same pieces in both loaders, so they
 live here instead of being duplicated (see ``user_test_data.py`` and
 ``parquet_utils.py`` for the same rationale):
 
-* **Format detection** (:func:`detect_input_source_format`): decide ``parquet``
+* **Format detection** (`detect_input_source_format`): decide ``parquet``
   vs ``csv`` from the object key's extension, sniffing the leading magic bytes
   through a ranged GET when the extension is inconclusive. Detection never
   raises: an inconclusive probe falls back to CSV, the loaders' historical
