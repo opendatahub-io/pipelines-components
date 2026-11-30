@@ -218,7 +218,7 @@ def iter_parquet_batches(path, batch_rows: int, *, source_label=None):
 
     Both the leading and trailing Parquet magic bytes are checked for precise
     diagnostics, then pyarrow validates the footer metadata and decodes row
-    groups. Any failure raises :class:`ParquetSourceError` naming the file and
+    groups. Any failure raises `ParquetSourceError` naming the file and
     the underlying problem, so users see *why* the file was rejected rather
     than a bare pyarrow stack trace.
 
