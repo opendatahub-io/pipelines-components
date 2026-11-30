@@ -16,7 +16,6 @@ _EXPECTED_ROOT_DAG_TASK_IDS = (
     "documents-discovery",
     "rag-templates-optimization",
     "search-space-preparation",
-    "prepare-extraction-inputs",
     "condition-branches-1",
     "models-pre-selector",
 )
@@ -121,8 +120,8 @@ class TestDocumentsRagOptimizationPipelineUnit:
         assert gpu["resourceCount"] == "1"
         assert "accelerator" not in cpu
 
-    def test_optimization_consumes_model_report_and_gpu_choice(self):
-        """Optimization receives the report and extraction's GPU choice."""
+    def test_optimization_consumes_model_report_and_extraction_settings(self):
+        """Optimization receives the report, preset, and extraction's GPU choice."""
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
             tmp_path = tmp.name
         try:
@@ -134,6 +133,7 @@ class TestDocumentsRagOptimizationPipelineUnit:
             opt_task = spec["root"]["dag"]["tasks"]["rag-templates-optimization"]
             assert "models-pre-selector" in opt_task["dependentTasks"]
             parameters = opt_task["inputs"]["parameters"]
+            assert parameters["preset"] == {"componentInputParameter": "preset"}
             assert parameters["gpu_acceleration"] == {"componentInputParameter": "gpu_acceleration"}
         finally:
             Path(tmp_path).unlink(missing_ok=True)

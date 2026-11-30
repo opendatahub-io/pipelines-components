@@ -5,12 +5,9 @@ from kfp_components.components.data_processing.autorag.documents_discovery impor
 )
 from kfp_components.components.data_processing.autorag.text_extraction.component import (
     EXTRACTION_THREAD_LIMITS,
-    text_extraction,
-)
-from kfp_components.components.data_processing.autorag.text_extraction.extraction_inputs import (
     GPU_RESOURCE,
     S3_SECRET_ENV_KEYS,
-    prepare_extraction_inputs,
+    text_extraction,
 )
 from kfp_components.components.training.autorag.component_stage_map_publisher import (
     publish_component_stage_map,
@@ -155,16 +152,12 @@ def documents_rag_optimization_pipeline(
         MAX_MEMORY
     )
 
-    # Resolve the preset once so every quality component uses the same tier.
-    extraction_inputs_task = prepare_extraction_inputs(preset=preset, gpu_acceleration=gpu_acceleration)
-    normalized_preset = extraction_inputs_task.outputs["preset"]
-
     search_space_preparation_task = search_space_preparation(
         db_provider=db_provider,
         test_data=documents_discovery_task.outputs["test_data"],
         embedding_models=embedding_models,
         generation_models=generation_models,
-        preset=normalized_preset,
+        preset=preset,
     )
 
     search_space_preparation_task.set_caching_options(False)
@@ -177,7 +170,7 @@ def documents_rag_optimization_pipeline(
     with dsl.If(gpu_acceleration == True, name="gpu-extraction"):  # noqa: E712
         gpu_extraction_task = text_extraction(
             documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
-            preset=normalized_preset,
+            preset=preset,
             gpu_acceleration=True,
             ocr_lang=search_space_preparation_task.outputs["detected_ocr_lang"],
         )
@@ -191,7 +184,7 @@ def documents_rag_optimization_pipeline(
     with dsl.Else(name="cpu-extraction"):
         cpu_extraction_task = text_extraction(
             documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
-            preset=normalized_preset,
+            preset=preset,
             gpu_acceleration=False,
             ocr_lang=search_space_preparation_task.outputs["detected_ocr_lang"],
         )
@@ -213,7 +206,7 @@ def documents_rag_optimization_pipeline(
         search_space_report=search_space_preparation_task.outputs["search_space_report"],
         extracted_text=extracted_text,
         test_data=documents_discovery_task.outputs["test_data"],
-        preset=normalized_preset,
+        preset=preset,
     )
 
     models_pre_selector_task.set_caching_options(False)
@@ -236,7 +229,7 @@ def documents_rag_optimization_pipeline(
         },
         test_data_key=test_data_key,
         input_data_keys=input_data_keys,
-        preset=normalized_preset,
+        preset=preset,
         gpu_acceleration=gpu_acceleration,
         pipeline_name=PIPELINE_NAME,
         run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER,

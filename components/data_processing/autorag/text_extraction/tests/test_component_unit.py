@@ -493,7 +493,7 @@ class TestTextExtractionUnitTests:
 
     @pytest.mark.parametrize(
         ("preset_value", "expected_do_table_structure"),
-        [("speed", False), ("balanced", True)],
+        [("speed", False), ("balanced", True), (" balanced ", True), ("", False), ("  ", False), (None, False)],
     )
     @mock.patch.dict("os.environ", MOCKED_ENV_VARIABLES, clear=True)
     def test_preset_sets_do_table_structure(self, tmp_path, preset_value, expected_do_table_structure):

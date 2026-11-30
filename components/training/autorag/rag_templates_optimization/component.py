@@ -430,6 +430,7 @@ def rag_templates_optimization(
     # Component logic starts here
     # -------------------------------------------------------------------------
 
+    preset = (preset or "").strip() or "speed"
     if preset not in PRESET_SETTINGS:
         raise ValueError(f"preset must be one of {set(PRESET_SETTINGS)}; got {preset!r}.")
 

@@ -6,12 +6,9 @@ from kfp_components.components.data_processing.autorag.documents_discovery.compo
 from kfp_components.components.data_processing.autorag.documents_indexing.component import documents_indexing
 from kfp_components.components.data_processing.autorag.text_extraction.component import (
     EXTRACTION_THREAD_LIMITS,
-    text_extraction,
-)
-from kfp_components.components.data_processing.autorag.text_extraction.extraction_inputs import (
     GPU_RESOURCE,
     S3_SECRET_ENV_KEYS,
-    prepare_extraction_inputs,
+    text_extraction,
 )
 from kfp_components.components.training.autorag.shared.database_connection import SECRET_KEY_TO_ENV
 
@@ -111,13 +108,10 @@ def documents_indexing_pipeline(
 
     use_secret_as_env(documents_discovery_task, input_data_secret_name, S3_SECRET_ENV_KEYS)
 
-    extraction_inputs_task = prepare_extraction_inputs(preset=preset, gpu_acceleration=gpu_acceleration)
-    extraction_inputs_task.set_caching_options(False)
-
     with dsl.If(gpu_acceleration == True, name="gpu-extraction"):  # noqa: E712
         gpu_extraction_task = text_extraction(
             documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
-            preset=extraction_inputs_task.outputs["preset"],
+            preset=preset,
             gpu_acceleration=True,
             ocr_lang=ocr_lang,
         )
@@ -131,7 +125,7 @@ def documents_indexing_pipeline(
     with dsl.Else(name="cpu-extraction"):
         cpu_extraction_task = text_extraction(
             documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
-            preset=extraction_inputs_task.outputs["preset"],
+            preset=preset,
             gpu_acceleration=False,
             ocr_lang=ocr_lang,
         )
