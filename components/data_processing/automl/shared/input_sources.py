@@ -10,7 +10,7 @@ live here instead of being duplicated (see ``user_test_data.py`` and
   through a ranged GET when the extension is inconclusive. Detection never
   raises: an inconclusive probe falls back to CSV, the loaders' historical
   behavior.
-* **Staging** (:func:`staged_parquet_source`): The Parquet footer sits at the end
+* **Staging** (`staged_parquet_source`): The Parquet footer sits at the end
   of the file, so the reader needs seekable access. The loaders download the
   complete object to local storage before sampling.
 * **Chunked reading** (:func:`iter_parquet_batches`): yield bounded pandas
