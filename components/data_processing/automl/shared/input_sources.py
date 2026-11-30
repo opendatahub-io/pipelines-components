@@ -126,7 +126,7 @@ def detect_input_source_format(s3_client, bucket_name: str, file_key: str, *, co
 def staged_parquet_source(s3_client, bucket_name: str, file_key: str, *, workspace_dir=None, source_label=None):
     """Download a Parquet object to readable local storage; clean up on exit.
 
-    Objects up to :data:`NODE_LOCAL_STAGING_MAX_BYTES` (2 GiB) are staged on
+    Objects up to `NODE_LOCAL_STAGING_MAX_BYTES` (2 GiB) are staged on
     node-local temporary storage. Larger objects are staged on ``workspace_dir``
     (the pipeline's PVC workspace) up to :data:`WORKSPACE_STAGING_MAX_BYTES`
     (16 GiB), matching the timeseries sampler's spool budget. When the size
