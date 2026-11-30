@@ -4,7 +4,10 @@ from kfp import dsl
 from kfp.kubernetes import use_secret_as_env
 from kfp_components.components.data_processing.autorag.documents_discovery.component import documents_discovery
 from kfp_components.components.data_processing.autorag.documents_indexing.component import documents_indexing
-from kfp_components.components.data_processing.autorag.text_extraction.component import text_extraction
+from kfp_components.components.data_processing.autorag.text_extraction.component import (
+    EXTRACTION_THREAD_LIMITS,
+    text_extraction,
+)
 from kfp_components.components.data_processing.autorag.text_extraction.extraction_inputs import (
     GPU_RESOURCE,
     S3_SECRET_ENV_KEYS,
@@ -137,6 +140,10 @@ def documents_indexing_pipeline(
             MAX_MEMORY
         )
         use_secret_as_env(cpu_extraction_task, input_data_secret_name, S3_SECRET_ENV_KEYS)
+
+    for name, value in EXTRACTION_THREAD_LIMITS.items():
+        cpu_extraction_task.set_env_variable(name, value)
+        gpu_extraction_task.set_env_variable(name, value)
 
     extracted_text = dsl.OneOf(
         gpu_extraction_task.outputs["extracted_text"], cpu_extraction_task.outputs["extracted_text"]

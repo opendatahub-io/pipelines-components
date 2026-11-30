@@ -10,6 +10,8 @@ Runs search-space construction, evaluator setup, and the optimization experiment
 
 Generated indexing specs forward ``settings.generation.language.code`` as ``ocr_lang`` so production extraction uses the optimization run's OCR language.
 
+Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also included in artifact metadata. Ranking uses the emitted optimization mean before HTML formatting, which may already be rounded to four decimal places.
+
 ## Inputs 📥
 
 | Parameter | Type | Default | Description |
@@ -102,7 +104,7 @@ def example_pipeline(
   - Kubeflow:
     - Name: Pipelines, Version: >=2.15.2
   - External Services:
-    - Name: ai4rag, Version: ~=0.25.4
+    - Name: ai4rag, Version: ~=0.27.0
     - Name: MaaS, Version: >=1.0.0
     - Name: Milvus, Version: >=2.0.0
     - Name: PGVector, Version: >=0.5.0
@@ -111,7 +113,7 @@ def example_pipeline(
   - autorag
   - optimization
   - rag-patterns
-- **Last Verified**: 2026-11-12 00:00:00+00:00
+- **Last Verified**: 2026-11-27 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:

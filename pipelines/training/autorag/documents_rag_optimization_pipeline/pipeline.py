@@ -4,6 +4,7 @@ from kfp_components.components.data_processing.autorag.documents_discovery impor
     documents_discovery,
 )
 from kfp_components.components.data_processing.autorag.text_extraction.component import (
+    EXTRACTION_THREAD_LIMITS,
     text_extraction,
 )
 from kfp_components.components.data_processing.autorag.text_extraction.extraction_inputs import (
@@ -199,6 +200,10 @@ def documents_rag_optimization_pipeline(
             MAX_MEMORY
         )
         use_secret_as_env(cpu_extraction_task, input_data_secret_name, S3_SECRET_ENV_KEYS, optional=True)
+
+    for name, value in EXTRACTION_THREAD_LIMITS.items():
+        cpu_extraction_task.set_env_variable(name, value)
+        gpu_extraction_task.set_env_variable(name, value)
 
     extracted_text = dsl.OneOf(
         gpu_extraction_task.outputs["extracted_text"], cpu_extraction_task.outputs["extracted_text"]

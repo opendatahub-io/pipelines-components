@@ -32,14 +32,6 @@ RUN pip install --no-cache-dir --no-deps -r /tmp/requirements-gpu.txt && \
     python -c 'import torch, torchvision, onnxruntime as ort; assert torch.version.cuda == "13.0", torch.version.cuda; assert "CUDAExecutionProvider" in ort.get_available_providers(), ort.get_available_providers(); print(torch.__version__, torchvision.__version__, ort.get_available_providers())'
 RUN pip check
 
-# Temporary workaround for docling-core versions that reject the MIME type
-# emitted by Docling's M4A ASR path. Remove when the upstream fix is available.
-RUN ORIGIN_FILE="$(python -c 'import inspect; from docling_core.types.doc.common.origin import DocumentOrigin; print(inspect.getfile(DocumentOrigin))')" && \
-    sed -i '/"audio\/mp3",/a\
-        "audio/m4a",\
-        "audio/mp4",' "$ORIGIN_FILE" && \
-    python -c 'from docling_core.types.doc import DocumentOrigin; DocumentOrigin(filename="test.m4a", mimetype="audio/m4a", binary_hash=0); print("M4A MIME workaround enabled")'
-
 # Docling models for offline text extraction (RHAI OGX modelcar). Its /models/docling/models/
 # is already Docling's artifacts layout (docling-project--*/ plus RapidOcr/), so it is copied
 # wholesale. ai4rag resolves OCR models relative to $DOCLING_ARTIFACTS_PATH/RapidOcr/ and
