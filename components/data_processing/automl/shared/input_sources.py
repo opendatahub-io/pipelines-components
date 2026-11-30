@@ -57,7 +57,7 @@ _MINIMUM_PARQUET_BYTES = 2 * len(PARQUET_MAGIC) + 4
 class ParquetSourceError(ValueError):
     """A Parquet input could not be read because it is corrupted or malformed.
 
-    Subclasses :class:`ValueError` so loaders treat it like any other invalid
+    Subclasses `ValueError` so loaders treat it like any other invalid
     input (including the user-test-data error wrapper), while samplers re-raise
     it verbatim instead of wrapping it in a generic CSV read error.
     """
