@@ -1,6 +1,6 @@
 ---
 name: autogluon_multimodal_models_training
-description: Train and export one AutoMM image classification predictor.
+description: Train, rank, and export curated AutoMM image classification predictors.
 stability: alpha
 dependencies:
   kubeflow:

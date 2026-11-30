@@ -6,9 +6,22 @@ from kfp import dsl
 from kfp.dsl import graph_component
 from kfp.kubernetes import use_secret_as_env
 from kfp_components.components.data_processing.automl.multimodal_image_data_loader import multimodal_image_data_loader
+from kfp_components.components.data_processing.automl.multimodal_image_data_loader.component import LOADER_BASE_IMAGE
 from kfp_components.components.training.automl.autogluon_multimodal_models_training import (
     autogluon_multimodal_models_training,
 )
+from kfp_components.components.training.automl.autogluon_multimodal_models_training.component import (
+    create_prebuilt_multimodal_training_component,
+)
+from kfp_components.components.training.automl.component_stage_map_publisher import publish_component_stage_map
+from kfp_components.components.training.automl.shared import component_status as status_module
+from kfp_components.components.training.automl.shared.run_status import resolve_templates_dir
+from kfp_components.components.training.automl.shared.user_test_data import (
+    resolve_s3_env_credentials,
+    validate_s3_env_credentials,
+)
+
+PIPELINE_ID = "autogluon-multimodal-training-pipeline"
 
 
 class MultimodalOutputs(NamedTuple):
@@ -17,18 +30,45 @@ class MultimodalOutputs(NamedTuple):
     model: dsl.Model
     metrics: dsl.Metrics
     data_quality: dsl.Artifact
+    leaderboard: dsl.HTML
+    experiment_notebook: dsl.Artifact
+    component_stage_map: dsl.Artifact
+    loader_status: dsl.Artifact
+    training_status: dsl.Artifact
     model_uri: str
 
 
 def create_autogluon_multimodal_training_pipeline(
-    runtime_image: str, *, use_gpu: bool = True
+    runtime_image: str | None = None, *, use_gpu: bool = True, trainer_image: str | None = None
 ) -> graph_component.GraphComponent:
-    """Build the prototype graph for a prebuilt AutoMM runtime image."""
-    if not runtime_image.strip():
-        raise ValueError("Provide the prebuilt AutoMM runtime image.")
+    """Build the prototype graph with runtime installs or a prebuilt image."""
+    if any(image is not None and not image.strip() for image in (runtime_image, trainer_image)):
+        raise ValueError("Provide a nonempty image reference.")
+    if runtime_image is not None and trainer_image is not None:
+        raise ValueError("Choose either a prebuilt runtime or a trainer base image.")
+
+    loader_component = multimodal_image_data_loader
+    trainer_component = autogluon_multimodal_models_training
+    stage_map_template = resolve_templates_dir() / "pipelines" / f"{PIPELINE_ID}.json"
+    stage_map_component = dsl.component(
+        publish_component_stage_map.python_func,
+        base_image=runtime_image or LOADER_BASE_IMAGE,
+        packages_to_install=None if runtime_image is not None else ["kfp==2.16.1"],
+        install_kfp_package=False,
+        embedded_artifact_path=str(stage_map_template),
+    )
+    if runtime_image is not None:
+        loader_component = dsl.component(
+            loader_component.python_func,
+            base_image=runtime_image,
+            install_kfp_package=False,
+            additional_funcs=[resolve_s3_env_credentials, validate_s3_env_credentials],
+            embedded_artifact_path=status_module.__file__,
+        )
+        trainer_component = create_prebuilt_multimodal_training_component(runtime_image)
 
     @dsl.pipeline(
-        name="autogluon-multimodal-training-pipeline",
+        name=PIPELINE_ID,
         pipeline_config=dsl.PipelineConfig(
             workspace=dsl.WorkspaceConfig(
                 size="8Gi",
@@ -44,8 +84,12 @@ def create_autogluon_multimodal_training_pipeline(
         image_columns: list[str],
         task_type: str,
         task_family: str = "image_prediction",
+        eval_metric: str = "",
+        positive_class: str = "",
+        test_data_bucket_name: str = "",
+        test_data_file_key: str = "",
     ) -> MultimodalOutputs:
-        """Train a single AutoMM image classifier and publish an offline-loadable predictor.
+        """Train a curated AutoMM image-classification sweep and publish standalone predictors.
 
         Args:
             train_data_secret_name: Name of the S3 Connection Secret in the run namespace.
@@ -55,11 +99,19 @@ def create_autogluon_multimodal_training_pipeline(
             image_columns: Exactly one column containing relative JPEG or PNG image keys.
             task_type: binary or multiclass.
             task_family: image_prediction, the only task family supported by this prototype.
+            eval_metric: Rank by accuracy (default), balanced_accuracy, or f1_macro on selection.
+            positive_class: Optional binary positive label for holdout ROC and precision-recall curves.
+            test_data_bucket_name: Optional bucket for an independent test manifest, using the same S3 Connection.
+            test_data_file_key: Optional test CSV object key, paired with test_data_bucket_name.
 
         Returns:
-            Standalone model artifact, metrics, aggregate data quality, and model URI.
+            Models, metrics, leaderboard, notebooks, data quality, and stage map and status artifacts.
         """
-        loader = multimodal_image_data_loader(
+        stage_map = stage_map_component(pipeline_id=PIPELINE_ID, run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER)
+        stage_map.set_caching_options(False)
+        stage_map.set_cpu_request("0.5").set_memory_request("512Mi").set_cpu_limit("1").set_memory_limit("1Gi")
+
+        loader = loader_component(
             bucket_name=train_data_bucket_name,
             file_key=train_data_file_key,
             image_columns=image_columns,
@@ -67,8 +119,11 @@ def create_autogluon_multimodal_training_pipeline(
             task_type=task_type,
             task_family=task_family,
             workspace_path=dsl.WORKSPACE_PATH_PLACEHOLDER,
+            test_data_bucket_name=test_data_bucket_name,
+            test_data_file_key=test_data_file_key,
         )
-        loader.set_container_image(runtime_image).set_caching_options(False)
+        loader.after(stage_map)
+        loader.set_caching_options(False)
         loader.set_cpu_request("1").set_memory_request("1Gi").set_memory_limit("2Gi")
         use_secret_as_env(
             loader,
@@ -85,24 +140,38 @@ def create_autogluon_multimodal_training_pipeline(
             secret_key_to_env={"AWS_DEFAULT_REGION": "AWS_DEFAULT_REGION"},
             optional=True,
         )
-        trainer = autogluon_multimodal_models_training(split_manifest_path=loader.outputs["Output"], use_gpu=use_gpu)
-        trainer.set_container_image(runtime_image).set_caching_options(False)
+        trainer = trainer_component(
+            split_manifest_path=loader.outputs["Output"],
+            use_gpu=use_gpu,
+            eval_metric=eval_metric,
+            positive_class=positive_class,
+            run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER,
+        )
+        trainer.set_caching_options(False)
+        if runtime_image is None:
+            trainer.set_env_variable("HOME", "/tmp")
+            trainer.set_env_variable("PIP_USER", "1")
+        if trainer_image is not None:
+            trainer.set_container_image(trainer_image)
         trainer.set_cpu_request("2").set_memory_request("4Gi").set_memory_limit("8Gi")
         if use_gpu:
             trainer.set_accelerator_type("nvidia.com/gpu").set_accelerator_limit(1)
         return MultimodalOutputs(
-            model=trainer.outputs["model"],
+            model=trainer.outputs["models_artifact"],
             metrics=trainer.outputs["metrics"],
             data_quality=loader.outputs["data_quality"],
+            leaderboard=trainer.outputs["leaderboard"],
+            experiment_notebook=trainer.outputs["experiment_notebook"],
+            component_stage_map=stage_map.outputs["component_stage_map"],
+            loader_status=loader.outputs["component_status"],
+            training_status=trainer.outputs["component_status"],
             model_uri=trainer.outputs["Output"],
         )
 
     return pipeline
 
 
-# A graph for repository validation. Use the factory or CLI to compile a runnable graph
-# with the published prototype runtime image.
-autogluon_multimodal_training_pipeline = create_autogluon_multimodal_training_pipeline("python:3.12-slim")
+autogluon_multimodal_training_pipeline = create_autogluon_multimodal_training_pipeline()
 
 
 if __name__ == "__main__":
@@ -111,11 +180,15 @@ if __name__ == "__main__":
     from kfp.compiler import Compiler
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", required=True, help="Prebuilt AutoMM runtime image, preferably by digest.")
+    images = parser.add_mutually_exclusive_group()
+    images.add_argument("--image", help="Use a prebuilt image for all tasks and skip runtime installs.")
+    images.add_argument("--trainer-image", help="Override the trainer's PyTorch base image, for example with a mirror.")
     parser.add_argument("--output", default="autogluon-multimodal-training-pipeline.yaml")
     parser.add_argument("--cpu", action="store_true", help="Compile without a GPU request for development.")
     args = parser.parse_args()
     Compiler().compile(
-        create_autogluon_multimodal_training_pipeline(args.image, use_gpu=not args.cpu),
+        create_autogluon_multimodal_training_pipeline(
+            args.image, use_gpu=not args.cpu, trainer_image=args.trainer_image
+        ),
         package_path=args.output,
     )

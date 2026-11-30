@@ -4,7 +4,7 @@
 
 ## Overview 🧾
 
-Validate an image manifest, stage images, and write fixed train, tuning, and holdout splits.
+Validate an image manifest, stage images, and write four fixed dataset splits.
 
 ## Inputs 📥
 
@@ -18,6 +18,9 @@ Validate an image manifest, stage images, and write fixed train, tuning, and hol
 | `task_family` | `str` | `None` | image_prediction. |
 | `workspace_path` | `str` | `None` | Run-scoped workspace shared with the trainer. |
 | `data_quality` | `dsl.Output[dsl.Artifact]` | `None` | Aggregate validation and split information. |
+| `component_status` | `dsl.Output[dsl.Artifact]` | `None` | Stage status for manifest validation, image staging, and dataset splitting. |
+| `test_data_bucket_name` | `str` | `""` | Optional bucket for an independent holdout manifest. |
+| `test_data_file_key` | `str` | `""` | Optional CSV holdout manifest key, paired with the test bucket. |
 
 ## Outputs 📤
 
@@ -53,8 +56,8 @@ Validate an image manifest, stage images, and write fixed train, tuning, and hol
 
 ## Use in a pipeline
 
-Set the task's image to the prebuilt AutoMM prototype runtime. The loader
-expects an S3 Connection Secret using the AutoML keys
+The loader installs KFP, boto3, and Pillow at startup on Red Hat UBI 9 with Python 3.12.
+It expects an S3 Connection Secret using the AutoML keys
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_ENDPOINT`, and optional
 `AWS_DEFAULT_REGION`. Pass a writable run-scoped workspace shared with the
 trainer. The loader keeps the labeled splits and staged images in that workspace

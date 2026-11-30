@@ -4,27 +4,33 @@
 
 ## Overview 🧾
 
-Train one ResNet-18 AutoMM predictor and evaluate the exported model on the holdout.
+Train curated AutoMM backbones sequentially, rank on selection, and report holdout scores.
 
 ## Inputs 📥
 
 | Parameter | Type | Default | Description |
 | --------- | ---- | ------- | ----------- |
 | `split_manifest_path` | `str` | `None` | Staged dataset split manifest in the run workspace. |
-| `model` | `dsl.Output[dsl.Model]` | `None` | Standalone predictor, versioned model metadata, and evaluation JSON files. |
-| `metrics` | `dsl.Output[dsl.Metrics]` | `None` | Holdout metric scalars for the pipeline run. |
+| `models_artifact` | `dsl.Output[dsl.Model]` | `None` | Standalone predictors, notebooks, model metadata, and evaluation JSON files. |
+| `metrics` | `dsl.Output[dsl.Metrics]` | `None` | Selection and holdout metric scalars for the top-ranked predictor. |
+| `leaderboard` | `dsl.Output[dsl.HTML]` | `None` | HTML table and artifact metadata for the backbone sweep. |
+| `component_status` | `dsl.Output[dsl.Artifact]` | `None` | Stage status for training, ranking, holdout evaluation, and publishing. |
+| `experiment_notebook` | `dsl.Output[dsl.Artifact]` | `None` | Run-level notebook for reproducing the experiment. |
 | `use_gpu` | `bool` | `True` | Require one GPU. Disable only for development smoke tests. |
+| `eval_metric` | `str` | `""` | Selection metric (accuracy, balanced_accuracy, or f1_macro). Defaults to accuracy. |
+| `positive_class` | `str` | `""` | Optional binary positive label for holdout curves. |
+| `run_id` | `str` | `""` | Source KFP run ID for the experiment notebook. |
 
 ## Outputs 📤
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| Output | `str` | URI of the exported model directory. |
+| Output | `str` | URI of the top-ranked standalone model directory. |
 
 ## Metadata 🗂️
 
 - **Name**: autogluon_multimodal_models_training
-- **Description**: Train and export one AutoMM image classification predictor.
+- **Description**: Train, rank, and export curated AutoMM image classification predictors.
 - **Stability**: alpha
 - **Dependencies**:
   - Kubeflow:
@@ -49,12 +55,35 @@ Train one ResNet-18 AutoMM predictor and evaluate the exported model on the hold
 
 ## Use in a pipeline
 
-Set the task's image to the prebuilt AutoMM runtime from this directory's
-Containerfile. Pass the split manifest returned by the image loader and use
-the same run-scoped workspace. Training uses one ResNet-18 backbone and a
-600-second fit budget. The component reloads the exported predictor and
-computes accuracy, balanced accuracy, and a confusion matrix on the holdout.
+The trainer uses the published PyTorch 2.8.0 CUDA 12.8 runtime and installs
+AutoMM at startup. Pass the split manifest returned by the image loader and use
+the same run-scoped workspace. Training compares ResNet-18 and MobileNetV3 Small
+sequentially with a 600-second fit budget per candidate. The component freezes the
+ranking on the selected metric, then reports accuracy, balanced accuracy, and
+confusion matrices on the holdout.
 
-The model artifact contains `predictor/`, `model.json`, and `metrics/`.
+Each completed backbone directory contains `predictor/`, `model.json`, `metrics/`,
+and the generated predictor notebook under `notebooks/`. The HTML leaderboard
+contains the model ranking, holdout scores, and artifact URIs. The status artifact
+records the training stages and candidate counts.
+
+### Evaluation files
+
+| File under `metrics/` | Contents |
+| --- | --- |
+| `metrics.json` | Flat holdout metrics, including accuracy, balanced accuracy, and macro F1. |
+| `selection_metrics.json` | Selection accuracy, balanced accuracy, and macro F1, with the split name and row count. |
+| `holdout_metrics.json` | Holdout metrics with the split name and row count. |
+| `confusion_matrix.json` | Holdout counts keyed by actual class, then by predicted class. |
+| `selection_confusion_matrix.json` | The same label-keyed counts for the selection split. |
+| `classification_report.json` | Holdout precision, recall, F1, and support per class and macro averages. |
+| `curves.json` | Holdout ROC and precision–recall curves using the tabular AutoML schema. Binary runs record the configured positive class or the second predictor class by default. Multiclass runs report one-vs-rest curves. The file is present when curve generation succeeds. |
+| `training_summary.json` | Fit duration and training device. |
+
+`model.json` includes the leaderboard rank, holdout scores in `metrics.test_data`,
+and predictor, notebook, and metrics paths relative to the model artifact root.
+The model artifact attaches `model_names` and `context.models` for consumers.
+The KFP Metrics output carries the top-ranked model's scalar scores.
+
 See the [AutoMM prototype pipeline](../../../../pipelines/training/automl/autogluon_multimodal_training_pipeline/README.md)
-for image build instructions and the local prediction notebook.
+for runtime requirements and the local prediction notebook.

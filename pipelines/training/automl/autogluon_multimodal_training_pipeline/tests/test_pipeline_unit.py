@@ -7,22 +7,65 @@ from ..pipeline import create_autogluon_multimodal_training_pipeline
 
 
 @pytest.mark.parametrize("use_gpu", [True, False])
-def test_compiled_prototype(tmp_path, use_gpu):
+@pytest.mark.parametrize("image_mode", ["default", "mirror", "prebuilt"])
+def test_compiled_prototype(tmp_path, use_gpu, image_mode):
     """Keep credentials on the loader and request a GPU only for the GPU profile."""
     import yaml
 
     image = "quay.io/example/automm:prototype"
     output = tmp_path / "pipeline.yaml"
-    Compiler().compile(create_autogluon_multimodal_training_pipeline(image, use_gpu=use_gpu), str(output))
+    options = {
+        "default": {},
+        "mirror": {"trainer_image": image},
+        "prebuilt": {"runtime_image": image},
+    }[image_mode]
+    Compiler().compile(create_autogluon_multimodal_training_pipeline(use_gpu=use_gpu, **options), str(output))
     spec, platforms = yaml.safe_load_all(output.read_text())
     root = spec["root"]
     assert root["inputDefinitions"]["parameters"]["image_columns"]["parameterType"] == "LIST"
-    assert set(root["outputDefinitions"]["artifacts"]) == {"model", "metrics", "data_quality"}
+    for name in ("eval_metric", "positive_class", "test_data_bucket_name", "test_data_file_key"):
+        assert root["inputDefinitions"]["parameters"][name]["defaultValue"] == ""
+    assert set(root["outputDefinitions"]["artifacts"]) == {
+        "model",
+        "metrics",
+        "data_quality",
+        "leaderboard",
+        "experiment_notebook",
+        "component_stage_map",
+        "loader_status",
+        "training_status",
+    }
+    assert root["outputDefinitions"]["artifacts"]["leaderboard"]["artifactType"]["schemaTitle"] == "system.HTML"
     assert "model_uri" in root["outputDefinitions"]["parameters"]
+    tasks = root["dag"]["tasks"]
+    assert tasks["multimodal-image-data-loader"]["dependentTasks"] == ["publish-component-stage-map"]
+    assert (
+        root["dag"]["outputs"]["artifacts"]["model"]["artifactSelectors"][0]["outputArtifactKey"] == "models_artifact"
+    )
+    stage_map_inputs = tasks["publish-component-stage-map"]["inputs"]["parameters"]
+    assert stage_map_inputs["run_id"]["runtimeValue"]["constant"] == "{{$.pipeline_job_uuid}}"
+    assert stage_map_inputs["pipeline_id"]["runtimeValue"]["constant"] == "autogluon-multimodal-training-pipeline"
 
     executors = spec["deploymentSpec"]["executors"]
-    assert all(executor["container"]["image"] == image for executor in executors.values())
+    loader = executors["exec-multimodal-image-data-loader"]["container"]
     trainer = executors["exec-autogluon-multimodal-models-training"]["container"]
+    publisher = executors["exec-publish-component-stage-map"]["container"]
+    assert "__KFP_EMBEDDED_ASSET_DIR" in trainer["command"][-1]
+    assert "__KFP_EMBEDDED_ASSET_FILE" in publisher["command"][-1]
+    if image_mode == "prebuilt":
+        assert loader["image"] == trainer["image"] == publisher["image"] == image
+        assert all("pip install" not in container["command"][2] for container in (loader, trainer, publisher))
+    else:
+        assert loader["image"] == "registry.access.redhat.com/ubi9/python-312:9.8"
+        assert publisher["image"] == loader["image"]
+        assert "kfp==2.16.1" in publisher["command"][2]
+        assert "boto3" in loader["command"][2]
+        assert "autogluon.multimodal" not in loader["command"][2]
+        expected_image = "docker.io/pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime" if image_mode == "default" else image
+        assert trainer["image"] == expected_image
+        assert "autogluon.multimodal==1.5.0" in trainer["command"][2]
+        assert {env["name"]: env["value"] for env in trainer["env"]} == {"HOME": "/tmp", "PIP_USER": "1"}
+
     accelerator = trainer["resources"].get("accelerator")
     if use_gpu:
         assert accelerator["resourceType"] == "nvidia.com/gpu"

@@ -105,11 +105,22 @@
       background: var(--surface-hover);
       transition: background 0.08s;
     }
+    tbody tr.rank-1 {
+      background: linear-gradient(90deg, #fff1c7, var(--surface));
+    }
+    tbody tr.rank-1 td:first-child {
+      color: #77540b;
+      font-weight: 700;
+    }
     .caption {
       color: var(--text-muted);
       font-size: 0.96em;
       margin-top: -0.8em;
       margin-bottom: 2em;
+    }
+    .description {
+      color: var(--text-muted);
+      margin: 0;
     }
     a {
       color: var(--accent);
@@ -187,11 +198,12 @@
   <div class="container">
     <div class="main-content">
       <header>
-        <h1>AutoML Model Leaderboard</h1>
+        <h1>__HEADING__</h1>
         <h2>Ranking top __NUM_MODELS__ models by <b>__EVAL_METRIC__</b></h2>
         <div class="caption">
           <span>Best model: <b>__BEST_MODEL_NAME__</b></span>
         </div>
+        __DESCRIPTION__
       </header>
       <div class="table-wrapper">
       <div class="table-scroll">

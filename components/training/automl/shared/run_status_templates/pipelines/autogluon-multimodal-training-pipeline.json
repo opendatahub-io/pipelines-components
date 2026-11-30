@@ -1,0 +1,53 @@
+{
+  "pipeline_id": "autogluon-multimodal-training-pipeline",
+  "description": "Stage image data, train and evaluate a curated backbone sweep, and publish the leaderboard.",
+  "mlflow": {
+    "tracking_enabled": false
+  },
+  "components": [
+    {
+      "id": "multimodal_image_data_loader",
+      "description": "Validate and stage an image dataset.",
+      "stages": [
+        {
+          "id": "validate_manifest",
+          "description": "Validate pipeline inputs and read the image manifest."
+        },
+        {
+          "id": "stage_images",
+          "description": "Read, validate, and deduplicate images."
+        },
+        {
+          "id": "split_dataset",
+          "description": "Write the training, tuning, selection, and holdout splits."
+        }
+      ]
+    },
+    {
+      "id": "autogluon_multimodal_models_training",
+      "description": "Fit and evaluate the AutoMM backbones.",
+      "stages": [
+        {
+          "id": "prepare_training",
+          "description": "Load the dataset splits and verify the training device."
+        },
+        {
+          "id": "train_backbones",
+          "description": "Train each backbone and score its exported predictor on the selection split."
+        },
+        {
+          "id": "rank_backbones",
+          "description": "Rank completed backbones by selection accuracy."
+        },
+        {
+          "id": "evaluate_holdout",
+          "description": "Evaluate the ranked predictors on the independent holdout split."
+        },
+        {
+          "id": "publish_results",
+          "description": "Publish the leaderboard, predictor artifacts, and metrics."
+        }
+      ]
+    }
+  ]
+}

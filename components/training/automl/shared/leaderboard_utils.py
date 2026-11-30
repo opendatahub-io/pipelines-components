@@ -1,8 +1,6 @@
 """Shared leaderboard HTML-building utilities for AutoML training components.
 
-Imported as a package module inside both autogluon_models_training and
-autogluon_timeseries_models_training to generate the ranked HTML leaderboard
-at the end of their Phase C.
+Used by AutoGluon training components to render their model leaderboards.
 """
 
 import html as _html_module
@@ -23,12 +21,13 @@ def _format_metric_value(value):
     return f"{value:.4f}"
 
 
-def _build_leaderboard_table(df) -> str:
+def _build_leaderboard_table(df, *, highlight_winner: bool = False) -> str:
     """Build table HTML with Notebook and Predictor as separate URI columns.
 
     Args:
         df: DataFrame with columns including ``notebook``, ``predictor``, and metric columns.
             Must have an ``index.name`` attribute and support ``iterrows()``.
+        highlight_winner: Emphasize the row whose rank is 1.
 
     Returns:
         HTML string for the leaderboard ``<table>``.
@@ -45,25 +44,22 @@ def _build_leaderboard_table(df) -> str:
         for col in display_cols:
             val = row[col]
             cells.append(f"<td>{_html_module.escape(str(val))}</td>")
-        notebook_uri = _html_module.escape(str(row["notebook"]))
-        predictor_uri = _html_module.escape(str(row["predictor"]))
-        cells.append(
-            f'<td class="uri-cell">'
-            f'<a href="{notebook_uri}" class="uri-link" data-uri="{notebook_uri}" target="_blank" rel="noopener">URI</a>'  # noqa: E501
-            f'<div class="uri-popover" role="dialog" aria-label="URI" hidden>'
-            f'<pre class="uri-popover-text"></pre>'
-            f'<button type="button" class="uri-popover-close" aria-label="Close">×</button>'
-            f"</div></td>"
-        )
-        cells.append(
-            f'<td class="uri-cell">'
-            f'<a href="{predictor_uri}" class="uri-link" data-uri="{predictor_uri}" target="_blank" rel="noopener">URI</a>'  # noqa: E501
-            f'<div class="uri-popover" role="dialog" aria-label="URI" hidden>'
-            f'<pre class="uri-popover-text"></pre>'
-            f'<button type="button" class="uri-popover-close" aria-label="Close">×</button>'
-            f"</div></td>"
-        )
-        rows.append("<tr>" + "".join(cells) + "</tr>")
+        for name in ("notebook", "predictor"):
+            uri = row[name]
+            if not isinstance(uri, str) or not uri:
+                cells.append("<td></td>")
+                continue
+            uri = _html_module.escape(uri)
+            cells.append(
+                '<td class="uri-cell">'
+                f'<a href="{uri}" class="uri-link" data-uri="{uri}" target="_blank" rel="noopener">URI</a>'
+                '<div class="uri-popover" role="dialog" aria-label="URI" hidden>'
+                '<pre class="uri-popover-text"></pre>'
+                '<button type="button" class="uri-popover-close" aria-label="Close">×</button>'
+                "</div></td>"
+            )
+        row_start = '<tr class="rank-1">' if highlight_winner and idx == 1 else "<tr>"
+        rows.append(row_start + "".join(cells) + "</tr>")
     return "<table>" + "".join(rows) + "</tbody></table>"
 
 
@@ -73,6 +69,9 @@ def _build_leaderboard_html(
     eval_metric: str,
     best_model_name: str,
     num_models: int,
+    *,
+    heading: str = "AutoML Model Leaderboard",
+    description: str = "",
 ) -> str:
     """Build leaderboard HTML by substituting placeholders in the shared template.
 
@@ -82,15 +81,20 @@ def _build_leaderboard_html(
         eval_metric: Metric name displayed in the header.
         best_model_name: Display name of the top-ranked model.
         num_models: Total number of models in the leaderboard.
+        heading: Report heading.
+        description: Optional plain-text explanation below the ranking summary.
 
     Returns:
         Complete HTML string for the leaderboard page.
     """
     with Path(template_path).open("r", encoding="utf-8") as f:
         template = f.read()
+    note = f'<p class="description">{_html_module.escape(description)}</p>' if description else ""
     return (
         template.replace("__TABLE_HTML__", table_html)
         .replace("__NUM_MODELS__", str(num_models))
         .replace("__EVAL_METRIC__", _html_module.escape(eval_metric))
         .replace("__BEST_MODEL_NAME__", _html_module.escape(best_model_name))
+        .replace("__HEADING__", _html_module.escape(heading))
+        .replace("__DESCRIPTION__", note)
     )

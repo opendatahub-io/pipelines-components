@@ -142,6 +142,10 @@ packages = [
 
 [tool.setuptools.package-data]
 "*" = ["*.yaml", "*.yml", "*.json"]
+"kfp_components.components.training.automl.autogluon_multimodal_models_training" = [
+    "experiment_notebook.ipynb",
+    "predict_local_image.ipynb",
+]
 "kfp_components.components.training.automl.shared" = [
     "*.html",
     "run_status_templates/pipelines/*.json",

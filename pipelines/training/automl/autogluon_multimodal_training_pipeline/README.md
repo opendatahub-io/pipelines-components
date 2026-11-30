@@ -4,7 +4,7 @@
 
 ## Overview 🧾
 
-Train a single AutoMM image classifier and publish an offline-loadable predictor.
+Train a curated AutoMM image-classification sweep and publish standalone predictors.
 
 ## Inputs 📥
 
@@ -17,12 +17,16 @@ Train a single AutoMM image classifier and publish an offline-loadable predictor
 | `image_columns` | `list[str]` | `None` | Exactly one column containing relative JPEG or PNG image keys. |
 | `task_type` | `str` | `None` | binary or multiclass. |
 | `task_family` | `str` | `image_prediction` | image_prediction, the only task family supported by this prototype. |
+| `eval_metric` | `str` | `""` | Rank by accuracy (default), balanced_accuracy, or f1_macro on selection. |
+| `positive_class` | `str` | `""` | Optional binary positive label for holdout ROC and precision-recall curves. |
+| `test_data_bucket_name` | `str` | `""` | Optional bucket for an independent test manifest, using the same S3 Connection. |
+| `test_data_file_key` | `str` | `""` | Optional test CSV object key, paired with test_data_bucket_name. |
 
 ## Outputs 📤
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| Output | `MultimodalOutputs` | Standalone model artifact, metrics, aggregate data quality, and model URI. |
+| Output | `MultimodalOutputs` | Models, metrics, leaderboard, notebooks, data quality, and stage map and status artifacts. |
 
 ## Metadata 🗂️
 
@@ -52,7 +56,8 @@ Train a single AutoMM image classifier and publish an offline-loadable predictor
 
 ## Prototype workflow
 
-This pipeline trains and packages one image classifier for offline notebook use.
+This pipeline trains two curated image backbones sequentially on one GPU and
+packages each completed predictor for offline notebook use.
 It supports image-only binary and multiclass classification. Compile and submit
 it through the Kubeflow Pipelines SDK or upload the compiled YAML manually.
 
@@ -69,8 +74,8 @@ images/shoe-01.jpg,shoe
 images/bag-01.png,bag
 ```
 
-Use at least three distinct images per class so each class can appear in the
-train, tuning, and holdout splits. Use a larger dataset for a meaningful quality
+Use at least four distinct images per class so each class can appear in the
+training, tuning, selection, and holdout splits. Use a larger dataset for a meaningful quality
 check. The loader requires two classes for binary classification or at least
 three for multiclass. It deduplicates byte-identical images before creating the
 splits, rejects conflicting labels for duplicates, and fails on unreadable images.
@@ -82,30 +87,37 @@ pipeline server. The loader stages images in an 8 GiB run workspace and limits
 the manifest to 16 MiB and 10,000 rows, each image to 8 MiB and 16 million pixels,
 and the total staged image data to 4 GiB.
 
-### Build and compile
+For independent holdout evaluation, provide both `test_data_bucket_name` and
+`test_data_file_key`. The test manifest uses the same S3 Connection and
+columns, covers the training classes, and resolves image keys relative to its
+own directory. The loader rejects byte-identical images shared with the
+training manifest. The external test set replaces only the holdout set.
 
-Build the dedicated image for Linux x86-64 from the repository root and publish
-it to a registry the cluster can pull from. The default pipeline requests one
-NVIDIA GPU for training. Use `--cpu` at compile time for a small development run.
+### Compile and run
+
+From the repository root with the project installed, compile the prototype:
 
 ```sh
-AUTOMM_IMAGE=quay.io/YOUR_ORG/automm-prototype:dev
-podman build --platform linux/amd64 \
-  -f components/training/automl/autogluon_multimodal_models_training/Containerfile \
-  -t "$AUTOMM_IMAGE" .
-podman push "$AUTOMM_IMAGE"
-python pipelines/training/automl/autogluon_multimodal_training_pipeline/pipeline.py \
-  --image "$AUTOMM_IMAGE"
+python pipelines/training/automl/autogluon_multimodal_training_pipeline/pipeline.py
 ```
 
-The image pins AutoMM 1.5.0, TIMM 1.0.3, and PyTorch 2.8.0 with CUDA 12.8.
-Training may download the ResNet-18 pretrained weights on first use. The
-prototype's offline check applies to loading and scoring the exported predictor.
+The stage-map publisher and loader use Red Hat UBI 9 with Python 3.12. The trainer uses the published Linux x86-64
+PyTorch 2.8.0 image with CUDA 12.8 and installs AutoMM 1.5.0 and TIMM 1.0.3
+at startup. The pods need access to the package index or a cluster-configured
+mirror. The trainer also needs access to the listed pretrained weights or
+a cache. Training requests one NVIDIA GPU by default. Compile with `--cpu`
+to run a small development test without requesting a GPU.
+
+Use `--trainer-image` to point to a cluster-accessible mirror of the PyTorch
+base. To use the original prebuilt path, build and publish the trainer's
+[Containerfile](../../../../components/training/automl/autogluon_multimodal_models_training/Containerfile)
+from the repository root and compile with `--image <image>`. All tasks then
+use that image with dependencies already installed.
 
 Upload `autogluon-multimodal-training-pipeline.yaml` and supply the Secret name,
 bucket, manifest key, and the column names. For the example manifest, set
 `image_columns=["image_key"]`, `label_column=category`, and `task_type=binary`.
-Both tasks disable caching so a fresh run reads the current objects.
+The tasks disable caching so a fresh run reads the current objects.
 
 To submit through the SDK, use an authenticated KFP client for your pipeline server.
 
@@ -124,17 +136,55 @@ run = client.create_run_from_pipeline_package(
 )
 ```
 
+### Models, leaderboard, and stage status
+
+The sweep uses these exact TIMM pretrained checkpoints:
+
+| Backbone | Checkpoint | Weight license |
+| --- | --- | --- |
+| ResNet-18 | [`resnet18.a1_in1k`](https://huggingface.co/timm/resnet18.a1_in1k) | Apache-2.0 |
+| MobileNetV3 Small | [`mobilenetv3_small_100.lamb_in1k`](https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k) | Apache-2.0 |
+
+Each fit has a 600-second budget and uses the same training and tuning splits.
+The HTML leaderboard ranks completed models by selection accuracy by default.
+Set `eval_metric` to `balanced_accuracy` or `f1_macro` to change the ranking.
+AutoMM uses tuning accuracy for checkpoint selection in each fit. The leaderboard
+reports holdout scores separately and records fit durations, failures, and artifact
+locations. For binary curves, set `positive_class` to the desired training label
+or use the second predictor class by default. A successful run requires at least
+one completed holdout evaluation.
+
+Each completed backbone has its own directory in the trainer's `models_artifact`
+output. The pipeline exposes that artifact as `model`. The `model_uri` and scalar
+KFP metrics refer to the top-ranked predictor.
+
+The first task publishes `component_stage_map.json` with the expected loader and
+trainer stages for the run. The loader and trainer log stage transitions and publish their own
+`component_status.json` artifacts. The loader tracks manifest validation, image
+staging, and splitting. The trainer tracks preparation, fitting and selection
+evaluation, ranking, holdout evaluation, and publishing.
+
 ### Score an image in a notebook
 
 Copy the full model directory from a trusted pipeline run's `model_uri` into an
-environment with the same AutoMM and PyTorch versions and open the
-[prediction notebook](predict_local_image.ipynb).
+environment with the same AutoMM and PyTorch versions. Open the generated
+`notebooks/automl_multimodal_predictor_notebook.ipynb` in that directory.
 Provide a local JPEG or PNG and execute the notebook in a fresh kernel. To verify
 offline inference, make the model directory and image available locally before
-blocking network access. The notebook loads the saved predictor and displays
-its prediction and class probabilities.
+blocking network access. The notebook displays the saved holdout scores, per-class
+report, and confusion matrix. It also loads the saved predictor to show its
+prediction and class probabilities.
 
 The model contains the standalone predictor under `predictor/`, its class order
-and input schema in `model.json`, and holdout metrics under `metrics/`. The run
-also publishes scalar KFP metrics, a data-quality summary, and the model URI for
-downstream tooling.
+and input schema in `model.json`, and the selection and holdout evaluation
+results under `metrics/`. The run also publishes a shared data-quality summary.
+See the [evaluation file layouts](../../../../components/training/automl/autogluon_multimodal_models_training/README.md#evaluation-files)
+for confusion matrices, per-class metrics, and ROC and precision–recall curves.
+
+### Reproduce a run
+
+Open `automl_multimodal_experiment_notebook.ipynb` from the
+`experiment_notebook` artifact. Configure the pipeline-server URL and project.
+The notebook uses the source run ID to retrieve the original inputs and pipeline
+version. For a run submitted directly from a local package, provide its compiled
+YAML. The final cell submits a new run.

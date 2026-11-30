@@ -1,29 +1,75 @@
-"""Train and package one AutoMM image classifier."""
+"""Train and package the curated AutoMM image classifiers."""
+
+from pathlib import Path
+from shutil import copy2
+from tempfile import TemporaryDirectory
 
 from kfp import dsl
+from kfp_components.components.training.automl.shared import classification_curves, leaderboard_utils
+from kfp_components.components.training.automl.shared import component_status as status_module
+
+PYTORCH_RUNTIME_IMAGE = "docker.io/pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
+PREDICTOR_NOTEBOOK_TEMPLATE = Path(__file__).with_name("predict_local_image.ipynb")
+EXPERIMENT_NOTEBOOK_TEMPLATE = Path(__file__).with_name("experiment_notebook.ipynb")
+LEADERBOARD_TEMPLATE = "leaderboard_html_template.html"
 
 
-@dsl.component(base_image="python:3.12-slim", install_kfp_package=False)
+_runtime_assets = TemporaryDirectory(prefix="automm-runtime-")
+copy2(PREDICTOR_NOTEBOOK_TEMPLATE, _runtime_assets.name)
+copy2(EXPERIMENT_NOTEBOOK_TEMPLATE, _runtime_assets.name)
+copy2(status_module.__file__, _runtime_assets.name)
+copy2(leaderboard_utils.__file__, _runtime_assets.name)
+copy2(classification_curves.__file__, _runtime_assets.name)
+copy2(Path(leaderboard_utils.__file__).with_name(LEADERBOARD_TEMPLATE), _runtime_assets.name)
+
+
+@dsl.component(
+    base_image=PYTORCH_RUNTIME_IMAGE,
+    packages_to_install=[
+        "torch==2.8.0",
+        "torchvision==0.23.0",
+        "autogluon.multimodal==1.5.0",
+        "timm==1.0.3",
+        "kfp==2.16.1",
+        "setuptools==80.10.2",
+    ],
+    install_kfp_package=False,
+    embedded_artifact_path=_runtime_assets.name,
+)
 def autogluon_multimodal_models_training(
     split_manifest_path: str,
-    model: dsl.Output[dsl.Model],
+    models_artifact: dsl.Output[dsl.Model],
     metrics: dsl.Output[dsl.Metrics],
+    leaderboard: dsl.Output[dsl.HTML],
+    component_status: dsl.Output[dsl.Artifact],
+    experiment_notebook: dsl.Output[dsl.Artifact],
     use_gpu: bool = True,
+    eval_metric: str = "",
+    positive_class: str = "",
+    run_id: str = "",
 ) -> str:
-    """Train one ResNet-18 AutoMM predictor and evaluate the exported model on the holdout.
+    """Train curated AutoMM backbones sequentially, rank on selection, and report holdout scores.
 
     Args:
         split_manifest_path: Staged dataset split manifest in the run workspace.
-        model: Standalone predictor, versioned model metadata, and evaluation JSON files.
-        metrics: Holdout metric scalars for the pipeline run.
+        models_artifact: Standalone predictors, notebooks, model metadata, and evaluation JSON files.
+        metrics: Selection and holdout metric scalars for the top-ranked predictor.
+        leaderboard: HTML table and artifact metadata for the backbone sweep.
+        component_status: Stage status for training, ranking, holdout evaluation, and publishing.
+        experiment_notebook: Run-level notebook for reproducing the experiment.
         use_gpu: Require one GPU. Disable only for development smoke tests.
+        eval_metric: Selection metric (accuracy, balanced_accuracy, or f1_macro). Defaults to accuracy.
+        positive_class: Optional binary positive label for holdout curves.
+        run_id: Source KFP run ID for the experiment notebook.
 
     Returns:
-        URI of the exported model directory.
+        URI of the top-ranked standalone model directory.
     """
     import json
+    import logging
     from importlib.metadata import version
     from pathlib import Path
+    from statistics import mean
     from tempfile import TemporaryDirectory
     from time import monotonic
 
@@ -31,41 +77,102 @@ def autogluon_multimodal_models_training(
     import torch
     from autogluon.multimodal import MultiModalPredictor
 
-    if use_gpu and not torch.cuda.is_available():
-        raise RuntimeError("The prototype requires a CUDA GPU unless compiled for CPU development.")
+    if "__KFP_EMBEDDED_ASSET_DIR" in globals():
+        import leaderboard_utils
+        from classification_curves import build_curves_json
+        from component_status import ComponentStatusTracker
+    else:
+        from kfp_components.components.training.automl.shared import leaderboard_utils
+        from kfp_components.components.training.automl.shared.classification_curves import build_curves_json
+        from kfp_components.components.training.automl.shared.component_status import ComponentStatusTracker
 
-    split_path = Path(split_manifest_path)
-    staged = json.loads(split_path.read_text(encoding="utf-8"))
+    logging.basicConfig()
+    logging.getLogger(ComponentStatusTracker.__module__).setLevel(logging.INFO)
+    logger = logging.getLogger(__name__)
+    backbones = {
+        "resnet18": "resnet18.a1_in1k",
+        "mobilenetv3_small_100": "mobilenetv3_small_100.lamb_in1k",
+    }
+    checkpoint_license = "Apache-2.0"
+    budget = 600
+    notebook_relpath = "notebooks/automl_multimodal_predictor_notebook.ipynb"
+    metric_labels = {"accuracy": "accuracy", "balanced_accuracy": "balanced accuracy", "f1_macro": "macro F1"}
 
-    def frame(split):
-        return pd.DataFrame(
-            [{"image": str(split_path.parent / row["image"]), "label": row["label"]} for row in staged["splits"][split]]
-        )
+    def write_json(path, data):
+        path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
-    backbone = "resnet18"
-    time_limit_seconds = 600
-    seed = staged["data_quality"]["seed"]
-    model_dir = Path(model.path)
-    model_dir.mkdir(parents=True, exist_ok=True)
-    predictor_path = model_dir / "predictor"
-    with TemporaryDirectory(dir=split_path.parent) as scratch:
+    def evaluate(candidate_dir, data, *, include_curves=False):
+        predictor = MultiModalPredictor.load(str(candidate_dir / "predictor"), verbosity=0)
+        predictor.set_num_gpus(int(use_gpu))
+        features = data[["image"]]
+        predictions = predictor.predict(features, as_pandas=False)
+        labels = [str(label) for label in predictor.class_labels]
+        index = {label: pos for pos, label in enumerate(labels)}
+        matrix = [[0] * len(labels) for _ in labels]
+        for actual, predicted in zip(data["label"], predictions, strict=True):
+            matrix[index[str(actual)]][index[str(predicted)]] += 1
+        correct = [row[i] for i, row in enumerate(matrix)]
+        scores = {
+            "accuracy": sum(correct) / len(data),
+            "balanced_accuracy": sum(count / sum(row) for count, row in zip(correct, matrix, strict=True))
+            / len(labels),
+        }
+        confusion = {label: dict(zip(labels, row, strict=True)) for label, row in zip(labels, matrix, strict=True)}
+        report = classification_report(confusion)
+        scores["f1_macro"] = report["macro_avg"]["f1_score"]
+        curves = None
+        if include_curves:
+            try:
+                proba = predictor.predict_proba(features, as_pandas=True, as_multiclass=True)
+                if len(proba) != len(data) or set(proba.columns) != set(labels):
+                    raise ValueError("Holdout probabilities do not match the evaluated rows and predictor classes.")
+                task_type = staged["task_type"]
+                positive_label = (positive_class or labels[1]) if task_type == "binary" else None
+                curves = build_curves_json(data["label"], proba[labels], task_type, positive_class=positive_label)
+            except (RuntimeError, ValueError) as error:
+                logger.warning(
+                    "Could not generate holdout curves for %s (%s).", candidate_dir.name, type(error).__name__
+                )
+        return scores, confusion, report, curves
+
+    def classification_report(confusion):
+        per_class = {}
+        for label, actual_row in confusion.items():
+            correct = actual_row[label]
+            support = sum(actual_row.values())
+            predictions = sum(row[label] for row in confusion.values())
+            per_class[label] = {
+                "precision": correct / predictions if predictions else 0.0,
+                "recall": correct / support if support else 0.0,
+                "f1_score": 2 * correct / (support + predictions) if support + predictions else 0.0,
+                "support": support,
+            }
+        return {
+            "per_class": per_class,
+            "macro_avg": {
+                **{key: mean(row[key] for row in per_class.values()) for key in ("precision", "recall", "f1_score")},
+                "support": sum(row["support"] for row in per_class.values()),
+            },
+        }
+
+    def fit_backbone(checkpoint, candidate_dir, scratch):
         predictor = MultiModalPredictor(
             label="label",
             problem_type=staged["task_type"],
             eval_metric="accuracy",
-            path=str(Path(scratch) / "fit"),
+            path=str(scratch / "fit"),
             verbosity=0,
         )
         started = monotonic()
         predictor.fit(
-            train_data=frame("train"),
-            tuning_data=frame("tuning"),
-            time_limit=time_limit_seconds,
+            train_data=frames["train"],
+            tuning_data=frames["tuning"],
+            time_limit=budget,
             seed=seed,
             column_types={"image": "image_path"},
             hyperparameters={
                 "model.names": ["timm_image"],
-                "model.timm_image.checkpoint_name": backbone,
+                "model.timm_image.checkpoint_name": checkpoint,
                 "env.accelerator": "auto" if use_gpu else "cpu",
                 "env.num_gpus": int(use_gpu),
                 "env.num_workers": 0,
@@ -74,56 +181,252 @@ def autogluon_multimodal_models_training(
             standalone=True,
         )
         fit_seconds = round(monotonic() - started, 3)
-        predictor.save(str(predictor_path), standalone=True)
-        del predictor
+        predictor.save(str(candidate_dir / "predictor"), standalone=True)
+        return fit_seconds
 
-    predictor = MultiModalPredictor.load(str(predictor_path), verbosity=0)
-    predictor.set_num_gpus(int(use_gpu))
-    holdout = frame("holdout")
-    try:
-        predictions = predictor.predict(holdout[["image"]], as_pandas=False)
-    except Exception:
-        raise RuntimeError("The saved predictor could not score the held-out images.") from None
-    labels = [str(label) for label in predictor.class_labels]
-    index = {label: pos for pos, label in enumerate(labels)}
-    matrix = [[0] * len(labels) for _ in labels]
-    for actual, predicted in zip(holdout["label"], predictions, strict=True):
-        matrix[index[str(actual)]][index[str(predicted)]] += 1
-    correct = [row[i] for i, row in enumerate(matrix)]
-    scores = {
-        "accuracy": sum(correct) / len(holdout),
-        "balanced_accuracy": sum(count / sum(row) for count, row in zip(correct, matrix, strict=True)) / len(labels),
-    }
+    def frame(rows):
+        return pd.DataFrame([{"image": str(split_path.parent / row["image"]), "label": row["label"]} for row in rows])
 
-    def write_json(path, data):
-        path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    with ComponentStatusTracker(component_status.path, "autogluon_multimodal_models_training") as status:
+        status.set_metadata(display_name="Train multimodal models")
+        with status.stage("prepare_training"):
+            if use_gpu and not torch.cuda.is_available():
+                raise RuntimeError("The prototype requires a CUDA GPU unless compiled for CPU development.")
+            split_path = Path(split_manifest_path)
+            staged = json.loads(split_path.read_text(encoding="utf-8"))
+            frames = {split: frame(staged["splits"][split]) for split in ("train", "tuning", "selection", "holdout")}
+            ranking_metric = eval_metric.strip() or "accuracy"
+            if ranking_metric not in metric_labels:
+                raise ValueError("eval_metric must be accuracy, balanced_accuracy, or f1_macro.")
+            positive_class = positive_class.strip()
+            if positive_class and (
+                staged["task_type"] != "binary" or positive_class not in set(frames["train"]["label"])
+            ):
+                raise ValueError("positive_class must be a known training label for a binary task.")
+            seed = staged["data_quality"]["seed"]
+            model_dir = Path(models_artifact.path)
+            model_dir.mkdir(parents=True, exist_ok=True)
+            root_uri = models_artifact.uri.rstrip("/")
+            assets_dir = Path(globals().get("__KFP_EMBEDDED_ASSET_DIR", Path(__file__).parent))
+            notebook_bytes = (assets_dir / "predict_local_image.ipynb").read_bytes()
 
-    results_dir = model_dir / "metrics"
-    results_dir.mkdir(exist_ok=True)
-    write_json(results_dir / "metrics.json", {"split": "holdout", "row_count": len(holdout), **scores})
-    write_json(results_dir / "confusion_matrix.json", {"class_order": labels, "matrix": matrix})
-    write_json(
-        results_dir / "training_summary.json", {"fit_seconds": fit_seconds, "device": "gpu" if use_gpu else "cpu"}
+        candidates = []
+        failed = []
+        with status.stage("train_backbones"):
+            for backbone, checkpoint in backbones.items():
+                status.record("train_backbones", "running", message={"level": "info", "text": f"Training {backbone}."})
+                try:
+                    with TemporaryDirectory(dir=model_dir) as candidate_work:
+                        scratch = Path(candidate_work)
+                        candidate_dir = scratch / backbone
+                        candidate_dir.mkdir()
+                        fit_seconds = fit_backbone(checkpoint, candidate_dir, scratch)
+                        selection, confusion, _, _ = evaluate(candidate_dir, frames["selection"])
+
+                        results_dir = candidate_dir / "metrics"
+                        results_dir.mkdir()
+                        write_json(
+                            results_dir / "selection_metrics.json",
+                            {"split": "selection", "row_count": len(frames["selection"]), **selection},
+                        )
+                        write_json(results_dir / "selection_confusion_matrix.json", confusion)
+                        write_json(
+                            results_dir / "training_summary.json",
+                            {"fit_seconds": fit_seconds, "device": "gpu" if use_gpu else "cpu"},
+                        )
+                        notebook = candidate_dir / notebook_relpath
+                        notebook.parent.mkdir()
+                        notebook.write_bytes(notebook_bytes)
+                        write_json(
+                            candidate_dir / "model.json",
+                            {
+                                "schema_version": 1,
+                                "predictor_type": "autogluon.multimodal.MultiModalPredictor",
+                                "predictor_path": "predictor",
+                                "name": backbone,
+                                "location": {
+                                    "model_directory": backbone,
+                                    "predictor": f"{backbone}/predictor",
+                                    "notebook": f"{backbone}/{notebook_relpath}",
+                                    "metrics": f"{backbone}/metrics",
+                                },
+                                "autogluon_version": version("autogluon.multimodal"),
+                                "torch_version": torch.__version__,
+                                "timm_version": version("timm"),
+                                "backbone_id": backbone,
+                                "checkpoint": {
+                                    "id": checkpoint,
+                                    "license": checkpoint_license,
+                                    "model_card": f"https://huggingface.co/timm/{checkpoint}",
+                                },
+                                "task_family": "image_prediction",
+                                "task_type": staged["task_type"],
+                                "class_order": list(confusion),
+                                "input_schema": {
+                                    "image": {"type": "image", "column": "image", "formats": ["jpeg", "png"]}
+                                },
+                                "eval_metric": {
+                                    "name": ranking_metric,
+                                    "higher_is_better": True,
+                                    "split": "selection",
+                                },
+                                "metrics": {"selection": selection, "test_data": {}},
+                                "data": staged["data_quality"],
+                                "training": {"seed": seed, "time_limit_seconds": budget},
+                            },
+                        )
+                        candidate_dir.rename(model_dir / backbone)
+                except Exception as error:
+                    failure_type = type(error).__name__
+                    logger.warning("Backbone %s failed (%s).", backbone, failure_type)
+                    failed.append({"model": backbone, "status": "failed", "failure_type": failure_type})
+                    continue
+
+                uri = f"{root_uri}/{backbone}"
+                candidates.append(
+                    {
+                        "model": backbone,
+                        "checkpoint": checkpoint,
+                        "checkpoint_license": checkpoint_license,
+                        "status": "completed",
+                        **{f"selection_{name}": value for name, value in selection.items()},
+                        "fit_seconds": fit_seconds,
+                        "model_uri": uri,
+                        "predictor": f"{uri}/predictor",
+                        "notebook": f"{uri}/{notebook_relpath}",
+                    }
+                )
+            if not candidates:
+                details = ", ".join(f"{row['model']} ({row['failure_type']})" for row in failed)
+                raise RuntimeError(f"No AutoMM backbone completed training and selection evaluation: {details}.")
+            status.record("train_backbones", "completed", metrics={"completed": len(candidates), "failed": len(failed)})
+
+        with status.stage("rank_backbones"):
+            candidates.sort(key=lambda candidate: candidate[f"selection_{ranking_metric}"], reverse=True)
+            for rank, candidate in enumerate(candidates, start=1):
+                candidate["rank"] = rank
+                metadata_path = model_dir / candidate["model"] / "model.json"
+                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                metadata["rank"] = rank
+                write_json(metadata_path, metadata)
+
+        with status.stage("evaluate_holdout"):
+            for candidate in candidates:
+                candidate_dir = model_dir / candidate["model"]
+                try:
+                    scores, confusion, report, curves = evaluate(candidate_dir, frames["holdout"], include_curves=True)
+                except Exception as error:
+                    logger.warning("Holdout evaluation failed for %s (%s).", candidate["model"], type(error).__name__)
+                    candidate["holdout_status"] = "failed"
+                    continue
+                results_dir = candidate_dir / "metrics"
+                write_json(results_dir / "metrics.json", scores)
+                write_json(
+                    results_dir / "holdout_metrics.json",
+                    {"split": "holdout", "row_count": len(frames["holdout"]), **scores},
+                )
+                write_json(results_dir / "confusion_matrix.json", confusion)
+                write_json(results_dir / "classification_report.json", {"split": "holdout", **report})
+                if curves is not None:
+                    write_json(results_dir / "curves.json", curves)
+                candidate["holdout_status"] = "completed"
+                candidate.update({f"holdout_{name}": value for name, value in scores.items()})
+                metadata_path = candidate_dir / "model.json"
+                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                metadata["metrics"]["test_data"] = scores
+                write_json(metadata_path, metadata)
+            evaluated = sum(row["holdout_status"] == "completed" for row in candidates)
+            if not evaluated:
+                raise RuntimeError("No AutoMM backbone completed holdout evaluation.")
+            status.record(
+                "evaluate_holdout",
+                "completed",
+                metrics={"evaluated": evaluated},
+            )
+
+        with status.stage("publish_results"):
+            winner = candidates[0]
+            for name in (
+                "selection_accuracy",
+                "selection_balanced_accuracy",
+                "selection_f1_macro",
+                "holdout_accuracy",
+                "holdout_balanced_accuracy",
+                "holdout_f1_macro",
+            ):
+                if name in winner:
+                    metrics.log_metric(name, winner[name])
+            rows = candidates + failed
+            labels = {
+                "model": "Backbone",
+                "checkpoint": "Checkpoint",
+                "checkpoint_license": "Weight license",
+                "status": "Training status",
+                "selection_accuracy": "Selection accuracy",
+                "selection_balanced_accuracy": "Selection balanced accuracy",
+                "selection_f1_macro": "Selection macro F1",
+                "holdout_status": "Holdout status",
+                "holdout_accuracy": "Holdout accuracy",
+                "holdout_balanced_accuracy": "Holdout balanced accuracy",
+                "holdout_f1_macro": "Holdout macro F1",
+                "fit_seconds": "Fit time (s)",
+            }
+            if failed:
+                labels["failure_type"] = "Failure"
+            labels.update(notebook="notebook", predictor="predictor")
+            display_rows = [
+                {label: leaderboard_utils._format_metric_value(row.get(key, "")) for key, label in labels.items()}
+                for row in rows
+            ]
+            ranks = pd.Index([row.get("rank", "") for row in rows], name="Rank")
+            table = leaderboard_utils._build_leaderboard_table(
+                pd.DataFrame(display_rows, index=ranks), highlight_winner=True
+            )
+            html = leaderboard_utils._build_leaderboard_html(
+                template_path=Path(leaderboard_utils.__file__).with_name("leaderboard_html_template.html"),
+                table_html=table,
+                eval_metric=f"selection {metric_labels[ranking_metric]}",
+                best_model_name=winner["model"],
+                num_models=len(candidates),
+                heading="AutoML Multimodal Leaderboard",
+                description="Holdout scores are reported separately from the ranking.",
+            )
+            Path(leaderboard.path).write_text(html, encoding="utf-8")
+            leaderboard.metadata["data"] = json.dumps(rows, allow_nan=False)
+            leaderboard.metadata["display_name"] = "automl_leaderboard"
+            model_names = [candidate["model"] for candidate in candidates]
+            models_artifact.metadata["model_names"] = json.dumps(model_names)
+            models_artifact.metadata["context"] = {
+                "best_model_name": winner["model"],
+                "task_type": staged["task_type"],
+                "task_family": "image_prediction",
+                "label_column": staged.get("label_column", "label"),
+                "data_config": {
+                    "split_config": {
+                        "seed": seed,
+                        "split_sizes": {name: len(rows) for name, rows in frames.items()},
+                        "holdout_source": "external" if "external_test" in staged["data_quality"] else "internal",
+                    },
+                    "data_quality": staged["data_quality"],
+                },
+                "model_config": {"eval_metric": ranking_metric, "time_limit_seconds": budget, "use_gpu": use_gpu},
+                "models": [
+                    json.loads((model_dir / name / "model.json").read_text(encoding="utf-8")) for name in model_names
+                ],
+            }
+            notebook = json.loads((assets_dir / "experiment_notebook.ipynb").read_text(encoding="utf-8"))
+            notebook["cells"][1]["source"][0] = f"source_run_id = {run_id!r}\n"
+            experiment_dir = Path(experiment_notebook.path)
+            experiment_dir.mkdir(parents=True, exist_ok=True)
+            write_json(experiment_dir / "automl_multimodal_experiment_notebook.ipynb", notebook)
+            return winner["model_uri"]
+
+
+def create_prebuilt_multimodal_training_component(base_image: str):
+    """Compile the trainer for an image that already has the runtime dependencies."""
+    return dsl.component(
+        autogluon_multimodal_models_training.python_func,
+        base_image=base_image,
+        install_kfp_package=False,
+        embedded_artifact_path=_runtime_assets.name,
     )
-    write_json(
-        model_dir / "model.json",
-        {
-            "schema_version": 1,
-            "predictor_type": "autogluon.multimodal.MultiModalPredictor",
-            "predictor_path": "predictor",
-            "autogluon_version": version("autogluon.multimodal"),
-            "torch_version": torch.__version__,
-            "timm_version": version("timm"),
-            "backbone_id": backbone,
-            "task_family": "image_prediction",
-            "task_type": staged["task_type"],
-            "class_order": labels,
-            "input_schema": {"image": {"type": "image", "column": "image", "formats": ["jpeg", "png"]}},
-            "eval_metric": {"name": "accuracy", "higher_is_better": True, "split": "holdout"},
-            "data": staged["data_quality"],
-            "training": {"seed": seed, "time_limit_seconds": time_limit_seconds},
-        },
-    )
-    for name, score in scores.items():
-        metrics.log_metric(f"holdout_{name}", score)
-    return model.uri
