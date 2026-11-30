@@ -16,7 +16,7 @@ live here instead of being duplicated (see ``user_test_data.py`` and
 * **Chunked reading** (`iter_parquet_batches`): yield bounded pandas
   batches from a staged Parquet file, mirroring ``pd.read_csv(..., chunksize=)``
   so the loaders' samplers can consume either format the same way. Corrupted or
-  malformed files raise :class:`ParquetSourceError` with a message that names
+  malformed files raise `ParquetSourceError` with a message that names
   the file and the underlying problem.
 
 PyArrow is imported only when reading Parquet. S3 operations use the client
