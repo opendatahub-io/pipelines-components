@@ -3,15 +3,6 @@ from typing import Optional
 from kfp import dsl
 from kfp_components.utils.consts import AUTORAG_IMAGE  # pyright: ignore[reportMissingImports]
 
-GPU_RESOURCE = "nvidia.com/gpu"
-
-S3_SECRET_ENV_KEYS = {
-    "AWS_ACCESS_KEY_ID": "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY": "AWS_SECRET_ACCESS_KEY",
-    "AWS_S3_ENDPOINT": "AWS_S3_ENDPOINT",
-    "AWS_DEFAULT_REGION": "AWS_DEFAULT_REGION",
-}
-
 # Apply to extraction tasks only: the shared AutoRAG image also runs optimization.
 EXTRACTION_THREAD_LIMITS = {
     "OPENBLAS_NUM_THREADS": "1",

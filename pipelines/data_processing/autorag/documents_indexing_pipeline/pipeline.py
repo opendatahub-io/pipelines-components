@@ -6,14 +6,20 @@ from kfp_components.components.data_processing.autorag.documents_discovery.compo
 from kfp_components.components.data_processing.autorag.documents_indexing.component import documents_indexing
 from kfp_components.components.data_processing.autorag.text_extraction.component import (
     EXTRACTION_THREAD_LIMITS,
-    GPU_RESOURCE,
-    S3_SECRET_ENV_KEYS,
     text_extraction,
 )
 from kfp_components.components.training.autorag.shared.database_connection import SECRET_KEY_TO_ENV
 
 MAX_CPUS = "32"
 MAX_MEMORY = "64Gi"
+GPU_RESOURCE = "nvidia.com/gpu"
+
+S3_SECRET_ENV_KEYS = {
+    "AWS_ACCESS_KEY_ID": "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY": "AWS_SECRET_ACCESS_KEY",
+    "AWS_S3_ENDPOINT": "AWS_S3_ENDPOINT",
+    "AWS_DEFAULT_REGION": "AWS_DEFAULT_REGION",
+}
 
 
 @dsl.pipeline(

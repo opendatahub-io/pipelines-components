@@ -5,8 +5,6 @@ from kfp_components.components.data_processing.autorag.documents_discovery impor
 )
 from kfp_components.components.data_processing.autorag.text_extraction.component import (
     EXTRACTION_THREAD_LIMITS,
-    GPU_RESOURCE,
-    S3_SECRET_ENV_KEYS,
     text_extraction,
 )
 from kfp_components.components.training.autorag.component_stage_map_publisher import (
@@ -25,6 +23,14 @@ from kfp_components.components.training.autorag.shared.database_connection impor
 
 MAX_CPUS = "32"
 MAX_MEMORY = "64Gi"
+GPU_RESOURCE = "nvidia.com/gpu"
+
+S3_SECRET_ENV_KEYS = {
+    "AWS_ACCESS_KEY_ID": "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY": "AWS_SECRET_ACCESS_KEY",
+    "AWS_S3_ENDPOINT": "AWS_S3_ENDPOINT",
+    "AWS_DEFAULT_REGION": "AWS_DEFAULT_REGION",
+}
 
 # Template name; Neo4j uses the -graph variant.
 PIPELINE_NAME = "documents-rag-optimization-pipeline"
