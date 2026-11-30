@@ -2,7 +2,7 @@
 # (odh-autorag-inference). Pattern-agnostic: the selected pattern is supplied
 # at deployment time via AGENT_CONFIG_B64.
 
-ARG BASE_IMAGE=quay.io/aipcc/base-images/cpu-torch2.13-el9.8:1793124049
+ARG BASE_IMAGE=quay.io/aipcc/base-images/cpu-torch2.15-el9.8:1793124118
 
 FROM ${BASE_IMAGE}
 

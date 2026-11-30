@@ -385,14 +385,16 @@ class TestMlflowPatternLogger:
         run_logger.log_pattern(_pattern_payload())
         assert fake.child_runs()[0]["artifacts"] == []
 
-    def test_logs_kfp_artifact_pointers_on_child_run(self, logger_and_mlflow):
+    @pytest.mark.parametrize("pattern_name", ["Pattern1", "PatternA", "PatternAA"])
+    def test_logs_kfp_artifact_pointers_on_child_run(self, logger_and_mlflow, pattern_name):
         """Child runs point to KFP/S3 output instead of duplicating output files."""
         run_logger, fake = logger_and_mlflow
-        run_logger.log_pattern(_pattern_payload())
-        run_logger.log_pattern_artifact_pointers("s3://bucket/run/rag_patterns", ["rag_pattern_1"])
+        run_logger.log_pattern(_pattern_payload(name=pattern_name))
+        run_logger.log_pattern_artifact_pointers("s3://bucket/run/rag_patterns", [pattern_name])
         params = fake.child_runs()[0]["params"]
-        assert params["kfp.pattern_json_uri"] == "s3://bucket/run/rag_patterns/rag_pattern_1/pattern.json"
-        assert params["kfp.evaluation_results_uri"].endswith("/evaluation_results.json")
+        pattern_uri = f"s3://bucket/run/rag_patterns/{pattern_name}"
+        assert params["kfp.pattern_json_uri"] == f"{pattern_uri}/pattern.json"
+        assert params["kfp.evaluation_results_uri"] == f"{pattern_uri}/evaluation_results.json"
         assert fake.child_runs()[0]["artifacts"] == []
 
     def test_falls_back_to_create_run_when_nesting_unsupported(self):
@@ -414,9 +416,14 @@ class TestMlflowPatternLogger:
         assert logged is False
         assert "boom" in info["mlflow_child_run_errors"]
 
-    def test_finalize_reports_best_pattern(self, logger_and_mlflow):
-        """The best score seen across patterns is summarized on the parent run."""
+    @pytest.mark.parametrize("nonfinite_score", [float("inf"), float("-inf"), float("nan")])
+    def test_finalize_reports_best_pattern(self, logger_and_mlflow, nonfinite_score):
+        """The best finite optimization score is summarized on the parent run."""
         run_logger, fake = logger_and_mlflow
+        invalid = _pattern_payload(name="invalid")
+        invalid["evaluation"]["metrics"][1]["scores"]["mean"] = nonfinite_score
+        assert pattern_score(invalid) is None
+        run_logger.log_pattern(invalid)
         run_logger.log_pattern(_pattern_payload(name="p1"))
         high = _pattern_payload(name="p2")
         high["evaluation"]["metrics"][1]["scores"]["mean"] = 0.91
@@ -425,7 +432,7 @@ class TestMlflowPatternLogger:
 
         parent = fake.runs["parent-run-1"]
         assert parent["metrics"]["best_pattern_score"] == 0.91
-        assert parent["metrics"]["rag_pattern_count"] == 2.0
+        assert parent["metrics"]["rag_pattern_count"] == 3.0
         assert parent["params"]["best_pattern_name"] == "p2"
 
     def test_finalize_does_not_copy_leaderboard(self, logger_and_mlflow):
