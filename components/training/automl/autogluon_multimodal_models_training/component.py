@@ -39,7 +39,6 @@ copy2(Path(leaderboard_utils.__file__).with_name(LEADERBOARD_TEMPLATE), _runtime
 def autogluon_multimodal_models_training(
     split_manifest_path: str,
     models_artifact: dsl.Output[dsl.Model],
-    metrics: dsl.Output[dsl.Metrics],
     leaderboard: dsl.Output[dsl.HTML],
     component_status: dsl.Output[dsl.Artifact],
     experiment_notebook: dsl.Output[dsl.Artifact],
@@ -53,7 +52,6 @@ def autogluon_multimodal_models_training(
     Args:
         split_manifest_path: Staged dataset split manifest in the run workspace.
         models_artifact: Standalone predictors, notebooks, model metadata, and evaluation JSON files.
-        metrics: Selection and holdout metric scalars for the top-ranked predictor.
         leaderboard: HTML table and artifact metadata for the backbone sweep.
         component_status: Stage status for training, ranking, holdout evaluation, and publishing.
         experiment_notebook: Run-level notebook for reproducing the experiment.
@@ -346,16 +344,6 @@ def autogluon_multimodal_models_training(
 
         with status.stage("publish_results"):
             winner = candidates[0]
-            for name in (
-                "selection_accuracy",
-                "selection_balanced_accuracy",
-                "selection_f1_macro",
-                "holdout_accuracy",
-                "holdout_balanced_accuracy",
-                "holdout_f1_macro",
-            ):
-                if name in winner:
-                    metrics.log_metric(name, winner[name])
             rows = candidates + failed
             labels = {
                 "model": "Backbone",

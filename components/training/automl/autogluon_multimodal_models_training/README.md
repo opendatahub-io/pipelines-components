@@ -12,7 +12,6 @@ Train curated AutoMM backbones sequentially, rank on selection, and report holdo
 | --------- | ---- | ------- | ----------- |
 | `split_manifest_path` | `str` | `None` | Staged dataset split manifest in the run workspace. |
 | `models_artifact` | `dsl.Output[dsl.Model]` | `None` | Standalone predictors, notebooks, model metadata, and evaluation JSON files. |
-| `metrics` | `dsl.Output[dsl.Metrics]` | `None` | Selection and holdout metric scalars for the top-ranked predictor. |
 | `leaderboard` | `dsl.Output[dsl.HTML]` | `None` | HTML table and artifact metadata for the backbone sweep. |
 | `component_status` | `dsl.Output[dsl.Artifact]` | `None` | Stage status for training, ranking, holdout evaluation, and publishing. |
 | `experiment_notebook` | `dsl.Output[dsl.Artifact]` | `None` | Run-level notebook for reproducing the experiment. |
@@ -39,7 +38,7 @@ Train curated AutoMM backbones sequentially, rank on selection, and report holdo
   - training
   - automl
   - multimodal
-- **Last Verified**: 2026-11-26 00:00:00+00:00
+- **Last Verified**: 2026-11-30 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:

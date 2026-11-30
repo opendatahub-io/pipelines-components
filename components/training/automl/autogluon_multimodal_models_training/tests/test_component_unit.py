@@ -95,12 +95,11 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
         encoding="utf-8",
     )
     model = dsl.Model(uri=str(tmp_path / "model"))
-    metrics = dsl.Metrics(uri=str(tmp_path / "metrics"))
     leaderboard = dsl.HTML(uri=str(tmp_path / "leaderboard.html"))
     component_status = dsl.Artifact(uri=str(tmp_path / "status"))
     experiment = dsl.Artifact(uri=str(tmp_path / "experiment-notebook"))
     run_training = autogluon_multimodal_models_training.python_func
-    arguments = (str(split_path), model, metrics, leaderboard, component_status, experiment)
+    arguments = (str(split_path), model, leaderboard, component_status, experiment)
     if fail_holdout:
         with pytest.raises(RuntimeError, match="No AutoMM backbone completed holdout evaluation"):
             run_training(*arguments, use_gpu=False)
@@ -137,17 +136,14 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
         "notebook": f"{winner}/notebooks/automl_multimodal_predictor_notebook.ipynb",
         "metrics": f"{winner}/metrics",
     }
-    assert metrics.metadata["holdout_accuracy"] == (1.0 if fail_mobilenet else 0.5)
-    assert metrics.metadata["selection_accuracy"] == (0.5 if fail_mobilenet else 1.0)
     results = Path(result) / "metrics"
     holdout = json.loads((results / "metrics.json").read_text())
     selection = json.loads((results / "selection_metrics.json").read_text())
     assert set(holdout) == {"accuracy", "balanced_accuracy", "f1_macro"}
-    assert holdout["accuracy"] == metrics.metadata["holdout_accuracy"]
-    assert holdout["f1_macro"] == metrics.metadata["holdout_f1_macro"]
+    assert holdout["accuracy"] == (1.0 if fail_mobilenet else 0.5)
     assert metadata["metrics"]["test_data"] == holdout
     assert selection["split"] == "selection"
-    assert selection["accuracy"] == metrics.metadata["selection_accuracy"]
+    assert selection["accuracy"] == (0.5 if fail_mobilenet else 1.0)
     assert json.loads((results / "confusion_matrix.json").read_text()) == {
         "bag": {"bag": 1, "shoe": 0},
         "shoe": {"bag": 0 if fail_mobilenet else 1, "shoe": 1 if fail_mobilenet else 0},
@@ -176,6 +172,9 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     first, second = json.loads(leaderboard.metadata["data"])
     assert first["model"] == winner
     assert first["rank"] == 1
+    assert first["holdout_accuracy"] == holdout["accuracy"]
+    assert first["holdout_f1_macro"] == holdout["f1_macro"]
+    assert first["selection_accuracy"] == selection["accuracy"]
     assert first["predictor"] == f"{result}/predictor"
     assert first["checkpoint"] == metadata["checkpoint"]["id"]
     assert first["checkpoint_license"] == "Apache-2.0"

@@ -28,7 +28,6 @@ class MultimodalOutputs(NamedTuple):
     """Artifacts and model location published by the pipeline."""
 
     model: dsl.Model
-    metrics: dsl.Metrics
     data_quality: dsl.Artifact
     leaderboard: dsl.HTML
     experiment_notebook: dsl.Artifact
@@ -105,7 +104,7 @@ def create_autogluon_multimodal_training_pipeline(
             test_data_file_key: Optional test CSV object key, paired with test_data_bucket_name.
 
         Returns:
-            Models, metrics, leaderboard, notebooks, data quality, and stage map and status artifacts.
+            Models, leaderboard, notebooks, data quality, and stage map and status artifacts.
         """
         stage_map = stage_map_component(pipeline_id=PIPELINE_ID, run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER)
         stage_map.set_caching_options(False)
@@ -158,7 +157,6 @@ def create_autogluon_multimodal_training_pipeline(
             trainer.set_accelerator_type("nvidia.com/gpu").set_accelerator_limit(1)
         return MultimodalOutputs(
             model=trainer.outputs["models_artifact"],
-            metrics=trainer.outputs["metrics"],
             data_quality=loader.outputs["data_quality"],
             leaderboard=trainer.outputs["leaderboard"],
             experiment_notebook=trainer.outputs["experiment_notebook"],

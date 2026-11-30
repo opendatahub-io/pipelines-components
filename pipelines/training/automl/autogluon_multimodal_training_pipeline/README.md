@@ -26,7 +26,7 @@ Train a curated AutoMM image-classification sweep and publish standalone predict
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
-| Output | `MultimodalOutputs` | Models, metrics, leaderboard, notebooks, data quality, and stage map and status artifacts. |
+| Output | `MultimodalOutputs` | Models, leaderboard, notebooks, data quality, and stage map and status artifacts. |
 
 ## Metadata 🗂️
 
@@ -40,7 +40,7 @@ Train a curated AutoMM image-classification sweep and publish standalone predict
   - training
   - automl
   - multimodal
-- **Last Verified**: 2026-11-26 00:00:00+00:00
+- **Last Verified**: 2026-11-30 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:
@@ -155,8 +155,8 @@ or use the second predictor class by default. A successful run requires at least
 one completed holdout evaluation.
 
 Each completed backbone has its own directory in the trainer's `models_artifact`
-output. The pipeline exposes that artifact as `model`. The `model_uri` and scalar
-KFP metrics refer to the top-ranked predictor.
+output. The pipeline exposes that artifact as `model`. The `model_uri` points to
+the top-ranked predictor.
 
 The first task publishes `component_stage_map.json` with the expected loader and
 trainer stages for the run. The loader and trainer log stage transitions and publish their own

@@ -27,7 +27,6 @@ def test_compiled_prototype(tmp_path, use_gpu, image_mode):
         assert root["inputDefinitions"]["parameters"][name]["defaultValue"] == ""
     assert set(root["outputDefinitions"]["artifacts"]) == {
         "model",
-        "metrics",
         "data_quality",
         "leaderboard",
         "experiment_notebook",
@@ -38,6 +37,8 @@ def test_compiled_prototype(tmp_path, use_gpu, image_mode):
     assert root["outputDefinitions"]["artifacts"]["leaderboard"]["artifactType"]["schemaTitle"] == "system.HTML"
     assert "model_uri" in root["outputDefinitions"]["parameters"]
     tasks = root["dag"]["tasks"]
+    trainer_component = spec["components"][tasks["autogluon-multimodal-models-training"]["componentRef"]["name"]]
+    assert "metrics" not in trainer_component["outputDefinitions"]["artifacts"]
     assert tasks["multimodal-image-data-loader"]["dependentTasks"] == ["publish-component-stage-map"]
     assert (
         root["dag"]["outputs"]["artifacts"]["model"]["artifactSelectors"][0]["outputArtifactKey"] == "models_artifact"
