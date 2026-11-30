@@ -4,9 +4,11 @@ pandas and pyarrow run for real so the Parquet error paths are exercised against
 actual (deliberately corrupted) files; S3 clients are plain mocks.
 """
 
+import errno
 import io
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pandas as pd
@@ -238,21 +240,54 @@ class TestStagedParquetSource:
 
         assert [len(batch) for batch in batches] == [4, 4, 2]
 
-    def test_large_object_stages_on_the_workspace(self, tmp_path):
+    def test_large_object_stages_on_the_workspace(self, tmp_path, monkeypatch):
         """Objects above the node-local budget are staged on the provided workspace directory."""
         payload = _parquet_bytes(_simple_frame(5))
-        s3 = self._s3_with_payload(payload, content_length=NODE_LOCAL_STAGING_MAX_BYTES + 1)
+        monkeypatch.setattr(input_sources, "NODE_LOCAL_STAGING_MAX_BYTES", len(payload) - 1)
+        s3 = self._s3_with_payload(payload)
         workspace = tmp_path / "workspace"
         workspace.mkdir()
 
         with staged_parquet_source(s3, "bucket", "train.parquet", workspace_dir=workspace) as staged:
             staged_path = Path(staged.path)
             assert staged.staged_on_workspace is True
-            assert staged.source_bytes == NODE_LOCAL_STAGING_MAX_BYTES + 1
+            assert staged.source_bytes == len(payload)
             assert staged_path.is_relative_to(workspace)
             assert staged_path.read_bytes() == payload
 
         assert not staged_path.exists()
+
+    def test_insufficient_workspace_space_is_rejected_before_download(self, tmp_path, monkeypatch):
+        """A known source size must fit in the remaining workspace space."""
+        monkeypatch.setattr(input_sources, "NODE_LOCAL_STAGING_MAX_BYTES", 8)
+        workspace = tmp_path / "workspace"
+        s3 = self._s3_with_payload(b"123456789")
+
+        with mock.patch("shutil.disk_usage", return_value=SimpleNamespace(free=8)) as disk_usage:
+            with pytest.raises(ValueError, match="9 bytes required, 8 bytes available"):
+                with staged_parquet_source(s3, "bucket", "train.parquet", workspace_dir=workspace):
+                    pytest.fail("Staging succeeded without space for the object")
+
+        disk_usage.assert_called_once_with(workspace)
+        s3.get_object.assert_not_called()
+        assert not list(workspace.glob("automl-parquet-*"))
+
+    def test_disk_full_during_staging_closes_body_and_removes_partial_file(self, tmp_path, monkeypatch):
+        """Space can run out during the transfer even after a successful preflight."""
+        monkeypatch.setattr(input_sources, "NODE_LOCAL_STAGING_MAX_BYTES", 8)
+        s3 = self._s3_with_payload(b"123456789")
+        workspace = tmp_path / "workspace"
+        with (
+            mock.patch("shutil.disk_usage", return_value=SimpleNamespace(free=9)),
+            mock.patch.object(input_sources, "open", mock.mock_open(), create=True) as staged_open,
+        ):
+            staged_open.return_value.write.side_effect = OSError(errno.ENOSPC, "No space left on device")
+            with pytest.raises(ValueError, match="Insufficient space to stage.*s3://bucket/train.parquet"):
+                with staged_parquet_source(s3, "bucket", "train.parquet", workspace_dir=workspace):
+                    pytest.fail("Staging succeeded after running out of space")
+
+        assert s3.get_object.return_value["Body"].closed
+        assert not list(workspace.glob("automl-parquet-*"))
 
     def test_large_object_without_workspace_is_rejected(self):
         """No workspace directory and an oversized object fails with a clear error."""
@@ -282,11 +317,16 @@ class TestStagedParquetSource:
         s3 = self._s3_with_payload(payload)
         s3.head_object.side_effect = RuntimeError("HEAD not supported")
         workspace = tmp_path / "workspace"
+        component_logger = mock.Mock()
 
-        with staged_parquet_source(s3, "bucket", "train.parquet", workspace_dir=workspace) as staged:
+        with staged_parquet_source(
+            s3, "bucket", "train.parquet", workspace_dir=workspace, component_logger=component_logger
+        ) as staged:
             assert staged.source_bytes is None
             assert staged.staged_on_workspace is False
             assert open(staged.path, "rb").read() == payload
+
+        component_logger.info.assert_called_once()
 
     def test_invalid_content_length_is_treated_as_unknown(self, tmp_path):
         """A non-integer ContentLength (e.g. a mock or a broken store) degrades to unknown size."""

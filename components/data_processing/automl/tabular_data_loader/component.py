@@ -662,6 +662,7 @@ def automl_data_loader(  # noqa: D417
                     file_key,
                     workspace_dir=workspace_dir,
                     source_label=source_uri,
+                    component_logger=logger,
                 ) as staged:
                     io_metrics["s3_transfer_mode"] = "parquet_local"
                     if staged.source_bytes is not None:
@@ -786,13 +787,11 @@ def automl_data_loader(  # noqa: D417
             source file, or one emptied by label-NaN drops) still appears in
             value_counts with count 0 and fails the stratified-split viability
             check, while the equivalent CSV source (plain object dtype) passes.
-            Stripping unused categories makes both formats behave identically;
-            label columns that are not categorical are returned unchanged. The
-            dtype is probed as a string so the mocked-pandas suite (whose frames
-            carry no dtype at all) treats this as a no-op, like select_dtypes.
+            Strip unused categories before validating the splits.
             """
             label_series = frame[label_column]
-            if str(getattr(label_series, "dtype", "")) == "category":
+            dtype = getattr(label_series, "dtype", None)
+            if dtype is not None and isinstance(dtype, pd.CategoricalDtype):
                 frame[label_column] = label_series.cat.remove_unused_categories()
             return frame
 

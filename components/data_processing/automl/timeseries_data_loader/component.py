@@ -489,6 +489,7 @@ def timeseries_data_loader(
                         key,
                         workspace_dir=workspace_path_resolved,
                         source_label=source_uri,
+                        component_logger=logger,
                     ) as staged:
                         raw_chunks = iter_parquet_batches(staged.path, PANDAS_CHUNK_SIZE, source_label=source_uri)
                         frame, report = sample_latest_timeseries(

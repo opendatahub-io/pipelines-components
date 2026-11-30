@@ -25,10 +25,12 @@ provided by the loader.
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
+import shutil
 import tempfile
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -123,19 +125,21 @@ def detect_input_source_format(s3_client, bucket_name: str, file_key: str, *, co
 
 
 @contextmanager
-def staged_parquet_source(s3_client, bucket_name: str, file_key: str, *, workspace_dir=None, source_label=None):
+def staged_parquet_source(
+    s3_client, bucket_name: str, file_key: str, *, workspace_dir=None, source_label=None, component_logger=None
+):
     """Download a Parquet object to readable local storage; clean up on exit.
 
     Objects up to `NODE_LOCAL_STAGING_MAX_BYTES` (2 GiB) are staged on
     node-local temporary storage. Larger objects are staged on ``workspace_dir``
     (the pipeline's PVC workspace) up to `WORKSPACE_STAGING_MAX_BYTES`
     (16 GiB), matching the timeseries sampler's spool budget. When the size
-    cannot be determined the object is staged node-local. The transfer enforces
-    the budget for the selected location as bytes are written.
+    cannot be determined the object is staged node-local. Known sizes are
+    checked against available disk space before downloading. The selected byte
+    budget is enforced during transfer.
 
-    Download failures propagate to the caller (botocore errors are not wrapped)
-    so loaders keep their existing TLS/ClientError handling; the staged file is
-    always removed, including when sampling raises.
+    S3 client errors propagate to the caller for TLS and ClientError handling.
+    The staged file is removed on exit, including when sampling raises.
 
     Args:
         s3_client: boto3 S3 client used for ``head_object`` and ``get_object``.
@@ -145,6 +149,7 @@ def staged_parquet_source(s3_client, bucket_name: str, file_key: str, *, workspa
             objects too large for node-local storage.
         source_label: URI shown in error messages; defaults to
             ``s3://bucket_name/file_key``.
+        component_logger: Loader logger; defaults to this module's logger.
 
     Yields:
         SimpleNamespace with ``path`` (local file), ``source_bytes`` (int or
@@ -152,9 +157,10 @@ def staged_parquet_source(s3_client, bucket_name: str, file_key: str, *, workspa
         ``staged_on_workspace`` (bool).
 
     Raises:
-        ValueError: If the object exceeds the staging budget for the available
-            storage or the transfer exceeds the budget for the selected location.
+        ValueError: If the object exceeds the staging budget or there is
+            insufficient space to stage it.
     """
+    log = component_logger or logger
     label = source_label or f"s3://{bucket_name}/{file_key}"
     source_bytes = None
     try:
@@ -163,7 +169,7 @@ def staged_parquet_source(s3_client, bucket_name: str, file_key: str, *, workspa
         if isinstance(content_length, int) and content_length >= 0:
             source_bytes = content_length
     except Exception as exc:  # noqa: BLE001 - the size probe is best effort
-        logger.info("Could not determine the size of %s; applying the node-local limit during transfer: %s", label, exc)
+        log.info("Could not determine the size of %s; applying the node-local limit during transfer: %s", label, exc)
 
     if source_bytes is not None and source_bytes > WORKSPACE_STAGING_MAX_BYTES:
         raise ValueError(
@@ -171,41 +177,52 @@ def staged_parquet_source(s3_client, bucket_name: str, file_key: str, *, workspa
             f"{WORKSPACE_STAGING_MAX_BYTES}-byte staging limit. Reduce or partition the dataset."
         )
 
-    staged_on_workspace = False
     staging_dir = None
-    if source_bytes is None or source_bytes <= NODE_LOCAL_STAGING_MAX_BYTES:
-        pass  # node-local temporary storage
-    elif workspace_dir is not None:
+    if source_bytes is not None and source_bytes > NODE_LOCAL_STAGING_MAX_BYTES:
+        if workspace_dir is None:
+            raise ValueError(
+                f"The Parquet file {label} is {source_bytes} bytes, above the "
+                f"{NODE_LOCAL_STAGING_MAX_BYTES}-byte node-local staging budget, and no workspace "
+                "directory is available for larger files."
+            )
         staging_dir = Path(workspace_dir)
-        staging_dir.mkdir(parents=True, exist_ok=True)
-        staged_on_workspace = True
-    else:
-        raise ValueError(
-            f"The Parquet file {label} is {source_bytes} bytes, above the "
-            f"{NODE_LOCAL_STAGING_MAX_BYTES}-byte node-local staging budget, and no workspace "
-            "directory is available for larger files."
-        )
 
+    staged_on_workspace = staging_dir is not None
     staging_limit = WORKSPACE_STAGING_MAX_BYTES if staged_on_workspace else NODE_LOCAL_STAGING_MAX_BYTES
-    descriptor, path = tempfile.mkstemp(prefix="automl-parquet-", suffix=".parquet", dir=staging_dir)
-    os.close(descriptor)
-    try:
-        response = s3_client.get_object(Bucket=bucket_name, Key=file_key)
-        with closing(response["Body"]) as body, open(path, "wb") as staged_file:
-            written = 0
-            while chunk := body.read(1024 * 1024):
-                if written + len(chunk) > staging_limit:
-                    raise ValueError(
-                        f"The Parquet file {label} exceeds the {staging_limit}-byte staging limit. "
-                        "Reduce or partition the dataset."
-                    )
-                written += staged_file.write(chunk)
-        yield SimpleNamespace(path=path, source_bytes=source_bytes, staged_on_workspace=staged_on_workspace)
-    finally:
+    staging_location = "the pipeline workspace" if staged_on_workspace else "node-local temporary storage"
+    with ExitStack() as cleanup:
         try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
+            if staging_dir is not None:
+                staging_dir.mkdir(parents=True, exist_ok=True)
+            if source_bytes is not None:
+                free_bytes = shutil.disk_usage(staging_dir or tempfile.gettempdir()).free
+                if source_bytes > free_bytes:
+                    raise ValueError(
+                        f"Insufficient space to stage the Parquet file {label} on {staging_location}: "
+                        f"{source_bytes} bytes required, {free_bytes} bytes available. "
+                        "Reduce or partition the dataset, or provide more staging space."
+                    )
+            descriptor, path = tempfile.mkstemp(prefix="automl-parquet-", suffix=".parquet", dir=staging_dir)
+            cleanup.callback(Path(path).unlink, missing_ok=True)
+            os.close(descriptor)
+            response = s3_client.get_object(Bucket=bucket_name, Key=file_key)
+            with closing(response["Body"]) as body, open(path, "wb") as staged_file:
+                written = 0
+                while chunk := body.read(1024 * 1024):
+                    if written + len(chunk) > staging_limit:
+                        raise ValueError(
+                            f"The Parquet file {label} exceeds the {staging_limit}-byte staging limit. "
+                            "Reduce or partition the dataset."
+                        )
+                    written += staged_file.write(chunk)
+        except OSError as exc:
+            if exc.errno != errno.ENOSPC:
+                raise
+            raise ValueError(
+                f"Insufficient space to stage the Parquet file {label} on {staging_location}. "
+                "Reduce or partition the dataset, or provide more staging space."
+            ) from exc
+        yield SimpleNamespace(path=path, source_bytes=source_bytes, staged_on_workspace=staged_on_workspace)
 
 
 def iter_parquet_batches(path, batch_rows: int, *, source_label=None):
