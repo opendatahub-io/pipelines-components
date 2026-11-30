@@ -10,5 +10,5 @@ opencv-python==4.14.0.94
 # RHAI regex 2026.11.23 lacks a ppc64le wheel.
 regex==2026.11.19
 # Keep the CPU equivalents out of the application lockfile. The image installs
-# the CUDA wheels from requirements-gpu.txt and requirements-onnxruntime-gpu.txt.
+# the CUDA wheels from requirements-gpu.txt.
 # gpu-lock-packages: torch torchvision triton onnxruntime

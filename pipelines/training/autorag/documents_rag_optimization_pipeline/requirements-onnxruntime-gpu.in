@@ -1,5 +1,0 @@
---index-url https://packages.redhat.com/api/pypi/public-rhai/cuda13.0-torch2.13-el9.8/simple
-
-# ai4rag 0.27 requires ONNX Runtime 1.25. The CUDA Torch 2.15 index starts at 1.26.
-# The CUDA 13.0 wheel supports CPython 3.12 on Linux x86_64 and aarch64.
-onnxruntime-gpu==1.25.0; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64")

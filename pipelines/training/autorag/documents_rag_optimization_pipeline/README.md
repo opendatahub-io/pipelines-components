@@ -78,14 +78,13 @@ on the NVIDIA device assigned to the pod.
 
 The training image uses the Red Hat CUDA 13.0 / PyTorch 2.15 base image.
 `requirements-gpu.txt` pins Torch, TorchVision, and Triton from the CUDA Torch
-2.15 index. `requirements-onnxruntime-gpu.txt` pins ONNX Runtime GPU 1.25 from
-the preceding CUDA 13.0 index. AutoRAG's ai4rag 0.27 dependency expects ONNX
-Runtime 1.25, and the Torch 2.15 index starts at 1.26. The CUDA base and GPU
-wheels are published for Linux AMD64 and ARM64.
+2.15 index and references ONNX Runtime GPU 1.25 wheels directly. AutoRAG's
+ai4rag 0.27 dependency expects ONNX Runtime 1.25, and the Torch 2.15 index starts
+at 1.26. The CUDA base and GPU wheels are published for Linux AMD64 and ARM64.
 
 The application `requirements.txt` installs AutoRAG and its other dependencies
 from the RHOAI CPU Torch 2.15 index. It omits the packages supplied by the GPU
-lockfiles. The installs use `--no-deps` to preserve the locked versions. The
+lockfile. The installs use `--no-deps` to preserve the locked versions. The
 image build checks CUDA support without requiring a GPU on the build worker.
 
 Regenerate the application lockfile with:
@@ -94,14 +93,11 @@ Regenerate the application lockfile with:
 make pipeline-requirements PIPELINE=pipelines/training/autorag/documents_rag_optimization_pipeline
 ```
 
-To regenerate the GPU lockfiles, run this from the pipeline directory.
+To regenerate the GPU lockfile, run this from the pipeline directory.
 
 ```bash
-for requirements in requirements-gpu requirements-onnxruntime-gpu; do
-  uv pip compile "$requirements.in" --no-deps --generate-hashes --emit-index-url \
-    --no-header --no-strip-markers --python-platform x86_64-unknown-linux-gnu --python-version 3.12 \
-    --output-file "$requirements.txt"
-done
+uv pip compile requirements-gpu.in --no-deps --generate-hashes --emit-index-url \
+  --no-header --universal --python-version 3.12 --output-file requirements-gpu.txt
 ```
 
 The CUDA package index URL ends in `/simple`. The `/simple/torch/` URL is only

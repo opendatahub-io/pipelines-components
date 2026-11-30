@@ -1,8 +1,0 @@
---index-url https://packages.redhat.com/api/pypi/public-rhai/cuda13.0-torch2.13-el9.8/simple
-
-onnxruntime-gpu==1.25.0 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') \
-    --hash=sha256:60445420d324fa34fbb7c5a637b21567e104833b665a4703f622730bc1c3ad63 \
-    --hash=sha256:8ed6997943f27f91b3e49db95f883051f645bdd01a9d7c96ef88035a6a121a49 \
-    --hash=sha256:95305be311023b02f6ca834f9702343b64b363a2f02fca4f764ae537cf87fc96 \
-    --hash=sha256:dda49e4991d7fa75940ccd711fd57d5cdb06a32cb9f022d8c7d4d64c57e55c02
-    # via -r requirements-onnxruntime-gpu.in
