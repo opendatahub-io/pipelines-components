@@ -166,7 +166,8 @@ Text IDs such as `001` and `01` remain distinct. CSV-only runs preserve IDs as r
 
 Duplicate `(id, timestamp)` keys keep the last occurrence in the source, including
 when duplicate records occur in different read chunks. Timestamps are normalized
-before comparison; missing targets remain in the series. An interrupted read fails
+to nanosecond resolution before comparison. Datetimes outside that range are rejected,
+and missing targets remain in the series. An interrupted read fails
 the component because a partial scan cannot establish the latest history.
 
 The preset budget caps the retained pandas DataFrame after normalization and

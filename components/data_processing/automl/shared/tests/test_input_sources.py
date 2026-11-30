@@ -90,6 +90,21 @@ class TestDetectInputSourceFormat:
 
         assert detect_input_source_format(s3, "bucket", "data/export") == FORMAT_CSV
 
+    @pytest.mark.parametrize(
+        ("trailer", "expected"),
+        [(b"PARE", FORMAT_PARQUET), (b"2,3\n", FORMAT_CSV), (b"PARENT,a,b\n1,2,3\n", FORMAT_CSV)],
+    )
+    def test_pare_prefix_checks_the_footer(self, trailer, expected):
+        """Distinguish encrypted Parquet from CSV headers that start with PARE."""
+        s3 = mock.MagicMock()
+        header_body = io.BytesIO(b"PARE")
+        footer_body = io.BytesIO(trailer)
+        s3.get_object.side_effect = [{"Body": header_body}, {"Body": footer_body}]
+
+        assert detect_input_source_format(s3, "bucket", "data/export") == expected
+        assert [call.kwargs["Range"] for call in s3.get_object.call_args_list] == ["bytes=0-3", "bytes=-4"]
+        assert header_body.closed and footer_body.closed
+
     def test_empty_object_is_csv(self):
         """A zero-byte object sniffs as CSV and fails later in the CSV reader, as before."""
         s3 = mock.MagicMock()
@@ -128,6 +143,18 @@ class TestIterParquetBatches:
         path.write_bytes(_parquet_bytes(frame))
 
         assert list(iter_parquet_batches(path, 100)) == []
+
+    def test_closing_unstarted_batches_closes_parquet_reader(self, tmp_path):
+        """Closing the iterator releases the eagerly opened reader without decoding rows."""
+        path = tmp_path / "train.parquet"
+        path.write_bytes(_parquet_bytes(_simple_frame(10)))
+
+        with mock.patch("pyarrow.parquet.ParquetFile") as open_parquet:
+            batches = iter_parquet_batches(path, 100)
+            batches.close()
+
+        open_parquet.return_value.close.assert_called_once()
+        open_parquet.return_value.iter_batches.assert_not_called()
 
     def test_missing_file_raises(self, tmp_path):
         """A missing local file surfaces a clear error (e.g. a failed staging download)."""
@@ -215,7 +242,7 @@ class TestStagedParquetSource:
     def test_small_object_stages_node_locally_and_cleans_up(self, tmp_path):
         """Objects within the node-local budget are staged outside the workspace and removed after use."""
         payload = _parquet_bytes(_simple_frame(10))
-        s3 = self._s3_with_payload(payload)
+        s3 = self._s3_with_payload(payload, content_length=len(payload) - 1)
         workspace = tmp_path / "workspace"
 
         with staged_parquet_source(s3, "bucket", "train.parquet", workspace_dir=workspace) as staged:
@@ -312,7 +339,7 @@ class TestStagedParquetSource:
         s3.get_object.assert_not_called()
 
     def test_unknown_size_stages_node_locally(self, tmp_path):
-        """A failed size probe still allows staging (best effort), with source_bytes unknown."""
+        """A failed size probe still allows staging and reports the transferred bytes."""
         payload = _parquet_bytes(_simple_frame(3))
         s3 = self._s3_with_payload(payload)
         s3.head_object.side_effect = RuntimeError("HEAD not supported")
@@ -322,7 +349,7 @@ class TestStagedParquetSource:
         with staged_parquet_source(
             s3, "bucket", "train.parquet", workspace_dir=workspace, component_logger=component_logger
         ) as staged:
-            assert staged.source_bytes is None
+            assert staged.source_bytes == len(payload)
             assert staged.staged_on_workspace is False
             assert open(staged.path, "rb").read() == payload
 
@@ -334,7 +361,7 @@ class TestStagedParquetSource:
         s3 = self._s3_with_payload(payload, content_length=object())
 
         with staged_parquet_source(s3, "bucket", "train.parquet") as staged:
-            assert staged.source_bytes is None
+            assert staged.source_bytes == len(payload)
 
     @pytest.mark.parametrize(("source_bytes", "limit"), [(None, 8), (8, 8), (9, 16)])
     def test_transfer_enforces_selected_staging_limit(self, tmp_path, monkeypatch, source_bytes, limit):

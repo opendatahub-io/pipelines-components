@@ -276,6 +276,7 @@ Match stage ids to the tabular pipeline entry in ``component_stage_map.json`` fr
 ## Supported formats and limits 📋
 
 - **Input formats** — CSV and Parquet for both the S3 training source and the optional test dataset.
+  Parquet columns must be scalar. Flatten nested types such as lists and structs before uploading.
 - **Output format**: Snappy-compressed Parquet for all pipeline-owned copies — the two PVC
   workspace train splits (`models_selection_train_dataset.parquet`, `extra_train_dataset.parquet`)
   and the `sampled_test_dataset` artifact. No full-size CSV copy of any split is kept.

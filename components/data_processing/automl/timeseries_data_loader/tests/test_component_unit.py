@@ -1889,6 +1889,30 @@ class TestParquetInput:
         assert result.sample_config["source_format"] == "parquet"
 
     @mock.patch.dict(os.environ, mocked_env_variables, clear=True)
+    @pytest.mark.parametrize("start", ["1600-01-01", "2500-01-01"])
+    @pytest.mark.parametrize("max_bytes", [12_000, 100 * 1024**2], ids=["spill-budget", "in-memory-budget"])
+    def test_parquet_timestamps_outside_nanosecond_range_are_rejected(self, tmp_path, start, max_bytes):
+        """Reject timestamps that would overflow the sampler's nanosecond keys."""
+        frame = _panel_frame(100)
+        frame["timestamp"] = pd.date_range(start, periods=len(frame), freq="D", unit="us")
+        sampled_test = _make_test_artifact(tmp_path)
+
+        with (
+            mock.patch.dict(sampling.PRESET_MAX_SIZE_BYTES, {"speed": max_bytes}),
+            _mock_boto3_parquet({"ts.parquet": _parquet_bytes(frame)}),
+            pytest.raises(ValueError, match=r"Column 'timestamp'.*outside the supported nanosecond range"),
+        ):
+            timeseries_data_loader.python_func(
+                file_key="ts.parquet",
+                bucket_name="b",
+                workspace_path=str(tmp_path),
+                target="target",
+                id_column="item_id",
+                timestamp_column="timestamp",
+                sampled_test_dataset=sampled_test,
+            )
+
+    @mock.patch.dict(os.environ, mocked_env_variables, clear=True)
     def test_parquet_numeric_fractional_year_timestamps(self, tmp_path):
         """Numeric fractional-year timestamps kept as floats keep working through Parquet."""
         frame = pd.DataFrame(

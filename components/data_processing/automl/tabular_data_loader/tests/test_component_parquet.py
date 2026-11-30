@@ -286,6 +286,43 @@ class TestCorruptParquetRejected:
         assert not Path(sampled_test.path).exists()
 
     @mock.patch.dict("os.environ", mocked_env_variables, clear=True)
+    @pytest.mark.parametrize("is_test", [False, True])
+    def test_nested_parquet_columns_are_rejected(self, tmp_path, is_test):
+        """Report all nested feature types before deduplicating either split source."""
+        frame = _frame(120)
+        parquet_payload = _parquet_bytes(
+            frame.assign(vector=[[1, 2]] * len(frame), details=[{"score": 1}] * len(frame))
+        )
+        csv_payload = frame.assign(vector="1,2", details=1).to_csv(index=False).encode("utf-8")
+
+        def get_object(*, Bucket, Key):
+            payload = parquet_payload if Key.endswith(".parquet") else csv_payload
+            return {"Body": io.BytesIO(payload), "ContentLength": len(payload)}
+
+        def head_object(*, Bucket, Key):
+            return {"ContentLength": len(parquet_payload)}
+
+        sampled_test, component_status = _make_artifacts(tmp_path)
+        with _mock_boto3_and_sklearn(get_object, head_object):
+            with pytest.raises(ValueError, match="unsupported nested columns") as exc_info:
+                automl_data_loader.python_func(
+                    file_key="train.csv" if is_test else "train.parquet",
+                    bucket_name="bucket",
+                    workspace_path=str(tmp_path),
+                    label_column="target",
+                    sampled_test_dataset=sampled_test,
+                    component_status=component_status,
+                    test_data_bucket_name="test-bucket" if is_test else "",
+                    test_data_file_key="test.parquet" if is_test else "",
+                )
+
+        message = str(exc_info.value)
+        assert "'vector' (list<" in message
+        assert "'details' (struct<" in message
+        assert ("s3://test-bucket/test.parquet" if is_test else "s3://bucket/train.parquet") in message
+        self._assert_no_outputs(tmp_path, sampled_test)
+
+    @mock.patch.dict("os.environ", mocked_env_variables, clear=True)
     def test_non_parquet_bytes_named_parquet_rejected(self, tmp_path):
         """A CSV payload renamed to .parquet is rejected naming the file and the problem."""
         payload = b"feature_1,f2,target\n1,s0,10.0\n"

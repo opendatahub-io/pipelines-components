@@ -352,6 +352,14 @@ def timeseries_data_loader(
                     "Fix the input data. Dropping those rows would create irregular series and can break "
                     "AutoGluon frequency inference (set TimeSeriesPredictor(freq=...) or regularize upstream)."
                 )
+            if not is_numeric and not pd.api.types.is_datetime64_ns_dtype(out[ts_col]):
+                try:
+                    out[ts_col] = out[ts_col].dt.as_unit("ns")
+                except pd.errors.OutOfBoundsDatetime as exc:
+                    raise ValueError(
+                        f"Column {ts_col!r} contains timestamps outside the supported nanosecond range. "
+                        f"Use dates between {pd.Timestamp.min} and {pd.Timestamp.max}."
+                    ) from exc
 
             # Deduplication and ordering happen across the complete source in the
             # sampler. Doing this per chunk loses cross-chunk duplicates and order.
@@ -501,8 +509,7 @@ def timeseries_data_loader(
                             profile_path=Path(component_status.path) / profile_name,
                             minimum_rows_per_series=minimum_rows,
                         )
-                        if staged.source_bytes is not None:
-                            report["source_bytes"] = staged.source_bytes
+                        report["source_bytes"] = staged.source_bytes
                 except SSLError as exc:
                     raise s3_tls_validation_error(bucket, key, effective_ssl_cert_path) from exc
                 report["source_format"] = source_format

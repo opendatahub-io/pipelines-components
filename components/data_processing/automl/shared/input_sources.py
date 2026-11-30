@@ -83,6 +83,7 @@ def detect_input_source_format(s3_client, bucket_name: str, file_key: str, *, co
     are sniffed by reading the first bytes through a ranged GET, so a valid
     Parquet file uploaded without a Parquet extension is still detected and
     trained from rather than failing with an opaque CSV parse error.
+    The encrypted magic is confirmed with a second probe at the end of the file.
 
     Known CSV extensions skip the probe entirely, keeping the CSV request
     pattern byte-for-byte identical to the pre-Parquet loaders. A failed or
@@ -104,16 +105,26 @@ def detect_input_source_format(s3_client, bucket_name: str, file_key: str, *, co
         return FORMAT_PARQUET
     if (file_key or "").lower().endswith(CSV_SUFFIXES):
         return FORMAT_CSV
-    try:
-        response = s3_client.get_object(Bucket=bucket_name, Key=file_key, Range=f"bytes=0-{len(PARQUET_MAGIC) - 1}")
+
+    magic_size = len(PARQUET_MAGIC)
+
+    def _probe(byte_range):
+        """Read the signature and detect responses that exceed the requested range."""
+        response = s3_client.get_object(Bucket=bucket_name, Key=file_key, Range=byte_range)
         body = response["Body"]
         try:
-            leading = body.read(len(PARQUET_MAGIC))
+            return body.read(magic_size + 1)
         finally:
             close = getattr(body, "close", None)
             if callable(close):
                 close()
-        if leading == PARQUET_MAGIC:
+
+    try:
+        leading = _probe(f"bytes=0-{magic_size - 1}")[:magic_size]
+        # A CSV header such as PARENT can start with the encrypted signature.
+        if leading == PARQUET_MAGIC or (
+            leading == _ENCRYPTED_PARQUET_MAGIC and _probe(f"bytes=-{magic_size}") == _ENCRYPTED_PARQUET_MAGIC
+        ):
             log.info(
                 "Object %s has no Parquet extension but starts with the Parquet magic bytes; reading it as Parquet.",
                 file_key,
@@ -152,8 +163,7 @@ def staged_parquet_source(
         component_logger: Loader logger; defaults to this module's logger.
 
     Yields:
-        SimpleNamespace with ``path`` (local file), ``source_bytes`` (int or
-        None when the size could not be determined), and
+        SimpleNamespace with ``path`` (local file), ``source_bytes`` (bytes written by the transfer), and
         ``staged_on_workspace`` (bool).
 
     Raises:
@@ -222,10 +232,10 @@ def staged_parquet_source(
                 f"Insufficient space to stage the Parquet file {label} on {staging_location}. "
                 "Reduce or partition the dataset, or provide more staging space."
             ) from exc
-        yield SimpleNamespace(path=path, source_bytes=source_bytes, staged_on_workspace=staged_on_workspace)
+        yield SimpleNamespace(path=path, source_bytes=written, staged_on_workspace=staged_on_workspace)
 
 
-def iter_parquet_batches(path, batch_rows: int, *, source_label=None):
+def iter_parquet_batches(path, batch_rows: int, *, source_label=None, reject_nested_columns: bool = False):
     """Open a local Parquet file eagerly and yield its rows as pandas DataFrames.
 
     The header and footer are validated when called, before sampling starts.
@@ -244,6 +254,7 @@ def iter_parquet_batches(path, batch_rows: int, *, source_label=None):
             :func:`staged_parquet_source`).
         batch_rows: Maximum number of rows per yielded dataframe.
         source_label: URI shown in error messages; defaults to ``str(path)``.
+        reject_nested_columns: Require a flat schema for consumers that need scalar columns.
 
     Returns:
         Generator yielding one pandas DataFrame per batch. A structurally valid
@@ -252,8 +263,9 @@ def iter_parquet_batches(path, batch_rows: int, *, source_label=None):
 
     Raises:
         ParquetSourceError: If the file is empty, is not Parquet, is truncated,
-            or cannot be decoded.
+            cannot be decoded, or has nested columns when a flat schema is required.
     """
+    import pyarrow as pa
     import pyarrow.parquet as pq  # lazy: heavy native dependency, mocked in unit tests
 
     label = source_label or str(path)
@@ -278,7 +290,7 @@ def iter_parquet_batches(path, batch_rows: int, *, source_label=None):
         footer = handle.read(len(PARQUET_MAGIC))
     if _ENCRYPTED_PARQUET_MAGIC in (header, footer):
         raise ParquetSourceError(
-            f"The Parquet file {label} has an encrypted footer. Upload an unencrypted Parquet file."
+            f"The Parquet file {label} has an encrypted footer. Re-export and upload an unencrypted Parquet file."
         )
     if header != PARQUET_MAGIC:
         raise ParquetSourceError(
@@ -305,8 +317,23 @@ def iter_parquet_batches(path, batch_rows: int, *, source_label=None):
 
     def _batches():
         try:
+            if reject_nested_columns:
+                nested_columns = [
+                    f"{field.name!r} ({field.type})"
+                    for field in parquet_file.schema_arrow
+                    if pa.types.is_nested(getattr(field.type, "storage_type", field.type))
+                ]
+                if nested_columns:
+                    raise ParquetSourceError(
+                        f"The Parquet file {label} contains unsupported nested columns: "
+                        f"{', '.join(nested_columns)}. Flatten these columns before exporting the dataset."
+                    )
+            # Enter the cleanup block before returning the iterator to the caller.
+            yield
             for record_batch in parquet_file.iter_batches(batch_size=batch_rows):
                 yield record_batch.to_pandas()
+        except ParquetSourceError:
+            raise
         except Exception as exc:  # noqa: BLE001 - surface every decode failure uniformly
             raise ParquetSourceError(
                 f"Failed to read the Parquet file {label}: the file is corrupted or malformed "
@@ -318,4 +345,6 @@ def iter_parquet_batches(path, batch_rows: int, *, source_label=None):
             if callable(close):
                 close()
 
-    return _batches()
+    batches = _batches()
+    next(batches)
+    return batches

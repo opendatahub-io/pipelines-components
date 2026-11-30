@@ -305,7 +305,7 @@ def automl_data_loader(  # noqa: D417
             exact ``pd.read_csv`` streaming call the samplers have always used.
             """
             if source_format == FORMAT_PARQUET:
-                return iter_parquet_batches(source, chunk_size, source_label=source_label)
+                return iter_parquet_batches(source, chunk_size, source_label=source_label, reject_nested_columns=True)
             return pd.read_csv(source, chunksize=chunk_size)
 
         def _sample_first_n_rows(
@@ -665,8 +665,7 @@ def automl_data_loader(  # noqa: D417
                     component_logger=logger,
                 ) as staged:
                     io_metrics["s3_transfer_mode"] = "parquet_local"
-                    if staged.source_bytes is not None:
-                        io_metrics["source_bytes"] = staged.source_bytes
+                    io_metrics["source_bytes"] = staged.source_bytes
                     if staged.staged_on_workspace:
                         io_metrics["staged_on_workspace"] = True
                     data, sampling_metrics = _sample_source(
