@@ -128,7 +128,7 @@ def staged_parquet_source(s3_client, bucket_name: str, file_key: str, *, workspa
 
     Objects up to `NODE_LOCAL_STAGING_MAX_BYTES` (2 GiB) are staged on
     node-local temporary storage. Larger objects are staged on ``workspace_dir``
-    (the pipeline's PVC workspace) up to :data:`WORKSPACE_STAGING_MAX_BYTES`
+    (the pipeline's PVC workspace) up to `WORKSPACE_STAGING_MAX_BYTES`
     (16 GiB), matching the timeseries sampler's spool budget. When the size
     cannot be determined the object is staged node-local. The transfer enforces
     the budget for the selected location as bytes are written.
