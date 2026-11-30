@@ -72,7 +72,11 @@ jobs:
           set -euo pipefail
 
           if [ -z "$RENOVATE_TOKEN" ]; then
-            echo "::notice::No token available — skipping run."
+            if [ "$REPO" = "opendatahub-io/pipelines-components" ]; then
+              echo "::error::RENOVATE_TOKEN is not set — the scheduled dependency run cannot work."
+              exit 1
+            fi
+            echo "::notice::No token available — skipping run (fork rehearsal)."
             echo "Fork testing: set a fork-level RENOVATE_TOKEN secret."
             exit 0
           fi
