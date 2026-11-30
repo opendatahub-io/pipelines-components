@@ -13,7 +13,7 @@ live here instead of being duplicated (see ``user_test_data.py`` and
 * **Staging** (`staged_parquet_source`): The Parquet footer sits at the end
   of the file, so the reader needs seekable access. The loaders download the
   complete object to local storage before sampling.
-* **Chunked reading** (:func:`iter_parquet_batches`): yield bounded pandas
+* **Chunked reading** (`iter_parquet_batches`): yield bounded pandas
   batches from a staged Parquet file, mirroring ``pd.read_csv(..., chunksize=)``
   so the loaders' samplers can consume either format the same way. Corrupted or
   malformed files raise :class:`ParquetSourceError` with a message that names
