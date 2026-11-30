@@ -121,8 +121,8 @@ class TestDocumentsRagOptimizationPipelineUnit:
         assert gpu["resourceCount"] == "1"
         assert "accelerator" not in cpu
 
-    def test_optimization_consumes_models_pre_selector_report(self):
-        """Optimization must receive the (possibly reduced) report from models_pre_selector."""
+    def test_optimization_consumes_model_report_and_gpu_choice(self):
+        """Optimization receives the report and extraction's GPU choice."""
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
             tmp_path = tmp.name
         try:
@@ -133,6 +133,8 @@ class TestDocumentsRagOptimizationPipelineUnit:
             spec = load_pipeline_spec_document(Path(tmp_path))
             opt_task = spec["root"]["dag"]["tasks"]["rag-templates-optimization"]
             assert "models-pre-selector" in opt_task["dependentTasks"]
+            parameters = opt_task["inputs"]["parameters"]
+            assert parameters["gpu_acceleration"] == {"componentInputParameter": "gpu_acceleration"}
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 

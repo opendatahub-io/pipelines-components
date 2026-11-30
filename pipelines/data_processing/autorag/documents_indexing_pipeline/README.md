@@ -65,6 +65,16 @@ Discovers documents from object storage, extracts text, and indexes chunks into 
 
 <!-- custom-content -->
 
+## Text extraction resources
+
+| Mode | CPU request | Host memory request | GPU request |
+| --- | --- | --- | --- |
+| CPU (default) | 2 CPUs | 8 GiB | 0 |
+| GPU (`gpu_acceleration=true`) | 2 CPUs | 8 GiB | 1 `nvidia.com/gpu` |
+
+Both modes have limits of 32 CPUs and 64 GiB of host memory. GPU memory depends
+on the NVIDIA device assigned to the pod.
+
 ## DCH and shared database connections
 
 Set `db_provider` to `postgres`, `milvus`, or `neo4j` alongside `db_secret_name`.

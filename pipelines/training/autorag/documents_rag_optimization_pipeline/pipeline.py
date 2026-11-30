@@ -117,11 +117,10 @@ def documents_rag_optimization_pipeline(
             ``gpu_acceleration``.
         db_provider: DCH provider: postgres (PGVector), milvus, or neo4j. Required
             for DCH and shared PostgreSQL secrets. Omit for legacy prefixed secrets.
-        gpu_acceleration: When True, run Docling text extraction on one NVIDIA GPU
-            (only the extraction task requests ``nvidia.com/gpu``); downstream
-            optimization is unchanged and stays on the shared (non-GPU) resource
-            tier. Defaults to False (CPU extraction). Independent of ``preset``, so
-            any quality tier can run extraction on CPU or GPU.
+        gpu_acceleration: When True, run Docling text extraction on one NVIDIA GPU.
+            Only the extraction task requests ``nvidia.com/gpu``. Defaults to False
+            (CPU extraction) and works with either quality preset. The pipeline
+            saves this choice as the indexing default in ``pattern.json``.
     MLflow logging:
         Runs are tracked in MLflow automatically when the cluster's MLflow integration
         is enabled; there is no parameter to turn it on. The platform injects the
@@ -233,6 +232,7 @@ def documents_rag_optimization_pipeline(
         test_data_key=test_data_key,
         input_data_keys=input_data_keys,
         preset=normalized_preset,
+        gpu_acceleration=gpu_acceleration,
         pipeline_name=PIPELINE_NAME,
         run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER,
         run_name=dsl.PIPELINE_JOB_NAME_PLACEHOLDER,
