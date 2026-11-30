@@ -1,9 +1,11 @@
 version: 2
 updates:
+  # uv updates run one PR at a time: concurrent bumps conflict on uv.lock.
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "daily"
+    open-pull-requests-limit: 1
     commit-message:
       prefix: "chore(deps)"
     labels:
@@ -13,6 +15,7 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
+    open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
     labels:
