@@ -139,7 +139,9 @@ def run(
             expired_stdout = expired_stdout.decode("utf-8", "replace")
         if isinstance(expired_stderr, bytes):
             expired_stderr = expired_stderr.decode("utf-8", "replace")
-        return subprocess.CompletedProcess(argv, 124, stdout=expired_stdout, stderr=expired_stderr)
+        # Fall through to the check below so a timeout with ``check=True``
+        # raises like any other non-zero exit instead of being swallowed.
+        result = subprocess.CompletedProcess(argv, 124, stdout=expired_stdout, stderr=expired_stderr)
     if check and result.returncode != 0:
         stderr = (result.stderr or "").strip()
         message = f"command failed ({result.returncode}): {_redact(argv)}"

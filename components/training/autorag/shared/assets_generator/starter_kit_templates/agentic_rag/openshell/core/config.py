@@ -187,13 +187,6 @@ class KitConfig:  # pylint: disable=too-many-instance-attributes
         """Return the installed ``openshell`` command, or an empty string."""
         return shutil.which("openshell") or ""
 
-    def value(self, name: str, section: str = "", key: str = "", default: str = "") -> str:
-        """Return an environment value, then ``values.yaml``, then ``default``."""
-        for candidate in (self.environ.get(name), self.values.get(section, {}).get(key)):
-            if candidate:
-                return candidate
-        return default
-
     @classmethod
     def load(
         cls,

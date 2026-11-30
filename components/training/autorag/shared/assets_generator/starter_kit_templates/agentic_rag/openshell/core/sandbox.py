@@ -22,7 +22,6 @@ WAIT_MAX_ATTEMPTS = 30
 WAIT_POLL_INTERVAL_SECONDS = 5
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _POLICY_FILE = ".openshell-policy.yaml"
-_ENV_KEYS = ("MAAS_BASE_URL", "MAAS_API_KEY", "AGENT_CONFIG_B64", *cluster.VECTOR_STORE_KEYS)
 _STOP_SCRIPT = (
     "import os,signal; from pathlib import Path; pid=Path('/sandbox/agent.pid'); "
     "os.kill(int(pid.read_text().strip()),signal.SIGTERM) if pid.is_file() else None"
@@ -190,27 +189,32 @@ def _wait_gone(config: KitConfig, _cli: OpenShell) -> None:
     return
 
 
-def _create_args(ctx: Context) -> list[str]:
-    config = ctx.config
-    args = ["sandbox", "create", "--name", config.sandbox_name, "--from", config.sandbox_image]
-    for key in _ENV_KEYS:
-        value = ctx.get(key)
-        if not value:
-            continue
-        if "\n" in value or "\r" in value:
-            raise KitError(f"{key} contains newline characters; pass it base64-encoded instead.")
-        args += ["--env", f"{key}={value}"]
-    args += ["--env", "PORT=8080"]
-    return args
+def _create_args(config: KitConfig) -> list[str]:
+    """Build the sandbox create argv without any secret values.
+
+    Secret-backed settings reach the sandbox over stdin in the start step
+    (``_agent_script`` pipes them through ``bash -s``), so they never appear
+    in the local process argv where ``ps`` and host audit logs could see them.
+    """
+    return [
+        "sandbox",
+        "create",
+        "--name",
+        config.sandbox_name,
+        "--from",
+        config.sandbox_image,
+        "--env",
+        "PORT=8080",
+    ]
 
 
-def _run_create(ctx: Context, cli: OpenShell) -> tuple[int, str]:
-    result = cli.call(_create_args(ctx), check=False, capture=True, timeout=80)
+def _run_create(config: KitConfig, cli: OpenShell) -> tuple[int, str]:
+    result = cli.call(_create_args(config), check=False, capture=True, timeout=80)
     combined = f"{result.stdout or ''}{result.stderr or ''}"
     return result.returncode, combined
 
 
-def create(config: KitConfig, cli: OpenShell, ctx: Context) -> None:
+def create(config: KitConfig, cli: OpenShell, _ctx: Context) -> None:
     """Recreate the sandbox, retrying when Kyverno rejects the driver Pod update."""
     if not cli.connected():
         raise KitError(
@@ -230,7 +234,7 @@ def create(config: KitConfig, cli: OpenShell, ctx: Context) -> None:
     output = ""
     while True:
         log.detail(f"Attempt {attempt}/{config.create_attempts}...")
-        rc, output = _run_create(ctx, cli)
+        rc, output = _run_create(config, cli)
         if rc == 0:
             break
         if "pod updates may not change fields" not in output:
