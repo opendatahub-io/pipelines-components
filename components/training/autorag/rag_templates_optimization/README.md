@@ -35,6 +35,7 @@ Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also inc
 | `run_id` | `str` | `""` | KFP run ID (``dsl.PIPELINE_JOB_ID_PLACEHOLDER``), logged to MLflow. |
 | `run_name` | `str` | `""` | KFP run name (``dsl.PIPELINE_JOB_NAME_PLACEHOLDER``). Logged to MLflow, and used to name the fallback experiment/run when the platform supplies no parent run. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. Omit only for legacy provider-prefixed secrets. |
+| `gpu_acceleration` | `bool` | `False` | Whether optimization used GPU extraction. Saved as the default in each generated ``pattern.json`` indexing pipeline spec. |
 
 ## Usage Examples 🧪
 
