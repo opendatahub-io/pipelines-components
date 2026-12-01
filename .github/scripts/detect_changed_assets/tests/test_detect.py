@@ -48,8 +48,7 @@ class TestGitClientFetchBranch:
         client.fetch_branch("origin/main")
 
         client.run.assert_called_once_with(
-            ["fetch", "origin", "main:refs/remotes/origin/main"],
-            check=False,
+            ["fetch", "origin", "+refs/heads/main:refs/remotes/origin/main"],
         )
 
     def test_fetch_branch_fetches_release_branches(self):
@@ -59,9 +58,8 @@ class TestGitClientFetchBranch:
 
         client.fetch_branch("origin/release-1.11")
 
-        client.run.assert_any_call(
-            ["fetch", "origin", "release-1.11:refs/remotes/origin/release-1.11"],
-            check=False,
+        client.run.assert_called_once_with(
+            ["fetch", "origin", "+refs/heads/release-1.11:refs/remotes/origin/release-1.11"],
         )
 
 
