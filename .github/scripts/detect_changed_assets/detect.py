@@ -92,9 +92,8 @@ class GitClient:
 
         base_branch = base_ref.removeprefix("origin/")
 
-        # Try full fetch first, then shallow fetch
-        if self.run(["fetch", "origin", f"{base_branch}:refs/remotes/origin/{base_branch}"], check=False) == "":
-            self.run(["fetch", "--depth=100", "origin", base_branch], check=False)
+        # A shallow fetch can hide the merge base even after a full checkout.
+        self.run(["fetch", "origin", f"{base_branch}:refs/remotes/origin/{base_branch}"], check=False)
 
     def get_changed_files(self, base_ref: str, head_ref: str, skip_deleted_files: bool = False) -> list[str]:
         """Get the list of changed files between two refs.
