@@ -100,6 +100,9 @@ Canonical references:
 - [`.github/scripts/README.md`](.github/scripts/README.md)
 - [`.github/actions/detect-changed-assets/README.md`](.github/actions/detect-changed-assets/README.md) (run work only for changed assets in CI)
 
+The changed-assets action requires a full checkout (`fetch-depth: 0`) and preserves its history for merge-base comparisons.
+If the base branch fetch fails, detection stops before calculating the diff.
+
 Use the same validations section below; it applies to repository maintenance changes as well.
 
 ## Repository validations an agent must satisfy
