@@ -1,5 +1,7 @@
 # This file is managed by fullsend. Do not edit it directly.
+# yamllint disable rule:line-length
 # Upstream: https://github.com/fullsend-ai/fullsend/blob/main/internal/scaffold/fullsend-repo/.github/workflows/fullsend-fork-pr.yaml
+# yamllint enable rule:line-length
 ---
 # fullsend fork pull request stub (per-repo installation mode, GitHub only)
 #

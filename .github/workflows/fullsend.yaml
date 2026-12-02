@@ -1,5 +1,6 @@
 # This file is managed by fullsend. Do not edit it directly.
-# Upstream: https://github.com/fullsend-ai/fullsend/blob/main/internal/scaffold/fullsend-repo/.github/workflows/fullsend.yaml
+# Upstream:
+# https://github.com/fullsend-ai/fullsend/blob/main/internal/scaffold/fullsend-repo/.github/workflows/fullsend.yaml
 ---
 # fullsend shim workflow (per-repo installation mode)
 # Routes events to agent workflows via reusable-dispatch.yml.
@@ -73,7 +74,8 @@ jobs:
       issues: write
       packages: read
       pull-requests: write
-    uses: fullsend-ai/fullsend/.github/workflows/reusable-dispatch.yml@c34159a7bda2872758778b456b6fb9b9e211bd62  # v0.58.0
+    # v0.58.0
+    uses: fullsend-ai/fullsend/.github/workflows/reusable-dispatch.yml@c34159a7bda2872758778b456b6fb9b9e211bd62
     with:
       event_action: ${{ github.event.action }}
       mint_url: ${{ vars.FULLSEND_MINT_URL }}
@@ -158,7 +160,8 @@ jobs:
             fi
           fi
           if [[ "$authorized" != "true" ]]; then
-            echo "::notice::User $COMMENT_USER_LOGIN is not authorized to stop the fix agent (requires write access or PR authorship)"
+            echo "::notice::User $COMMENT_USER_LOGIN is not authorized to stop the fix agent \
+          (requires write access or PR authorship)"
             exit 0
           fi
           gh label create "fullsend-no-fix" --repo "$REPO" \
@@ -167,4 +170,5 @@ jobs:
           gh pr edit "$PR_NUMBER" --repo "$REPO" \
             --add-label "fullsend-no-fix"
           gh pr comment "$PR_NUMBER" --repo "$REPO" \
-            --body "Fix agent disabled for this PR. Remove the \`fullsend-no-fix\` label or use \`/fs-fix\` to re-engage."
+            --body "Fix agent disabled for this PR. Remove the \`fullsend-no-fix\` label \
+          or use \`/fs-fix\` to re-engage."
