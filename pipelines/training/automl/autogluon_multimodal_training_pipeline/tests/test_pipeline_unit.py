@@ -56,6 +56,7 @@ def test_compiled_prototype(tmp_path, use_gpu, image_mode):
     if image_mode == "prebuilt":
         assert loader["image"] == trainer["image"] == publisher["image"] == image
         assert all("pip install" not in container["command"][2] for container in (loader, trainer, publisher))
+        assert not any(env["name"].startswith("PIP_") for env in trainer.get("env", []))
     else:
         assert loader["image"] == "registry.access.redhat.com/ubi9/python-312:latest"
         assert publisher["image"] == loader["image"]
@@ -69,7 +70,11 @@ def test_compiled_prototype(tmp_path, use_gpu, image_mode):
         assert "autogluon.multimodal==1.6.3" in trainer["command"][2]
         assert "torch==2.10.0" in trainer["command"][2]
         assert "torchvision==0.25.0" in trainer["command"][2]
-        assert {env["name"]: env["value"] for env in trainer["env"]} == {"HOME": "/tmp", "PIP_USER": "1"}
+        assert {env["name"]: env["value"] for env in trainer["env"]} == {
+            "HOME": "/tmp",
+            "PIP_USER": "1",
+            "PIP_BREAK_SYSTEM_PACKAGES": "1",
+        }
 
     accelerator = trainer["resources"].get("accelerator")
     if use_gpu:

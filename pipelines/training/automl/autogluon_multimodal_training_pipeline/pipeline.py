@@ -150,7 +150,9 @@ def create_autogluon_multimodal_training_pipeline(
         trainer.set_caching_options(False)
         if runtime_image is None:
             trainer.set_env_variable("HOME", "/tmp")
+            # The PyTorch image marks Python as externally managed, even for user installs.
             trainer.set_env_variable("PIP_USER", "1")
+            trainer.set_env_variable("PIP_BREAK_SYSTEM_PACKAGES", "1")
         if trainer_image is not None:
             trainer.set_container_image(trainer_image)
         trainer.set_cpu_request("2").set_memory_request("4Gi").set_memory_limit("8Gi")
