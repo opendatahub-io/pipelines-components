@@ -61,7 +61,7 @@ def s3(monkeypatch):
     return files, client
 
 
-def run_loader(workspace, **test_data):
+def run_loader(workspace, *, task_type="binary", **test_data):
     """Return the split path and public data quality document."""
     output = dsl.Artifact(uri=str(workspace / "quality.json"))
     status = dsl.Artifact(uri=str(workspace / "status"))
@@ -70,7 +70,7 @@ def run_loader(workspace, **test_data):
         "products/train.csv",
         ["image_key"],
         "category",
-        "binary",
+        task_type,
         "image_prediction",
         str(workspace),
         output,
@@ -102,6 +102,46 @@ def test_splits_are_reproducible_and_deduplicate_image_content(tmp_path, s3):
         ("stage_images", "completed"),
         ("split_dataset", "completed"),
     ]
+
+
+def test_regression_splits_numeric_targets_and_accepts_new_holdout_values(tmp_path, s3):
+    """Keep finite floats through deterministic splits and allow unseen holdout targets."""
+    files, _ = s3
+    rows = [f"images/{i}.png,{i - 0.5}" for i in range(8)]
+    files["products/train.csv"] = ("image_key,category\n" + "\n".join([*rows, "images/copy.png,-5e-1"])).encode()
+    first, quality = run_loader(tmp_path / "first", task_type="regression")
+    second, _ = run_loader(tmp_path / "second", task_type="regression")
+    assert first == second
+    assert quality["split_sizes"] == {"train": 5, "tuning": 1, "selection": 1, "holdout": 1}
+    assert "distinct_images_per_class" not in quality
+    all_rows = [row for split in first["splits"].values() for row in split]
+    assert len({row["image"] for row in all_rows}) == 8
+    assert all(isinstance(row["label"], float) for row in all_rows)
+    assert {row["label"] for row in all_rows} == {i - 0.5 for i in range(8)}
+
+    image = pytest.importorskip("PIL.Image")
+    buffer = io.BytesIO()
+    image.new("RGB", (8, 8), (0, 0, 255)).save(buffer, format="PNG")
+    files["external/image.png"] = buffer.getvalue()
+    files["external/test.csv"] = b"image_key,category\nimage.png,19.5\n"
+    external, _ = run_loader(
+        tmp_path / "external",
+        task_type="regression",
+        test_data_bucket_name="bucket",
+        test_data_file_key="external/test.csv",
+    )
+    assert [row["label"] for row in external["splits"]["holdout"]] == [19.5]
+    assert all(external["splits"][split] == first["splits"][split] for split in ("train", "tuning", "selection"))
+
+
+@pytest.mark.parametrize("target", ["missing", "NaN", "-inf", ""])
+def test_regression_rejects_invalid_targets_before_reading_images(tmp_path, s3, target):
+    """Reject missing, nonnumeric, or nonfinite targets during manifest validation."""
+    files, client = s3
+    files["products/train.csv"] = f"image_key,category\nimages/0.png,{target}\n".encode()
+    with pytest.raises(ValueError, match="finite numeric target"):
+        run_loader(tmp_path, task_type="regression")
+    client.get_object.assert_called_once_with(Bucket="bucket", Key="products/train.csv")
 
 
 @pytest.mark.parametrize("overlap", [False, True])

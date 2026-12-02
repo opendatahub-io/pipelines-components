@@ -205,3 +205,127 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
         ("publish_results", "completed"),
     ]
     assert status["stages"][1]["metrics"]["failed"] == int(fail_mobilenet)
+
+
+@pytest.mark.parametrize(
+    ("eval_metric", "winner", "ranking_label"),
+    [("", "mobilenetv3_small_100", "RMSE"), ("mean_absolute_error", "resnet18", "MAE")],
+)
+def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
+    tmp_path, monkeypatch, eval_metric, winner, ranking_label
+):
+    """Train on numeric targets and publish regression scores, metadata, and a reusable notebook."""
+    pytest.importorskip("pandas")
+    pytest.importorskip("sklearn.metrics")
+
+    class Predictor:
+        def __init__(self, **settings):
+            assert settings["problem_type"] == "regression"
+            assert settings["eval_metric"] == "root_mean_squared_error"
+
+        def fit(self, *, train_data, tuning_data, hyperparameters, **kwargs):
+            assert train_data["label"].dtype.kind == tuning_data["label"].dtype.kind == "f"
+            self.backbone = hyperparameters["model.timm_image.checkpoint_name"].split(".")[0]
+
+        def save(self, path, *, standalone):
+            Path(path).write_text(self.backbone)
+
+        @classmethod
+        def load(cls, path, *, verbosity):
+            model = cls(problem_type="regression", eval_metric="root_mean_squared_error")
+            model.backbone = Path(path).read_text()
+            return model
+
+        def set_num_gpus(self, count):
+            assert count == 0
+
+        def predict(self, data, *, as_pandas=False):
+            assert list(data.columns) == ["image"]
+            if len(data) == 1:
+                return 1.0 if self.backbone == "resnet18" else 3.2
+            if self.backbone == "resnet18":
+                return [1.0, 9.0]
+            return [3.2, 7.2]
+
+    automm = ModuleType("autogluon.multimodal")
+    automm.MultiModalPredictor = Predictor
+    monkeypatch.setitem(sys.modules, "autogluon", ModuleType("autogluon"))
+    monkeypatch.setitem(sys.modules, "autogluon.multimodal", automm)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.8.0"))
+    monkeypatch.setattr(importlib.metadata, "version", {"autogluon.multimodal": "1.5.0", "timm": "1.0.3"}.__getitem__)
+
+    split_path = tmp_path / "splits.json"
+    split_path.write_text(
+        json.dumps(
+            {
+                "splits": {
+                    split: [{"image": f"{split}-{row}.png", "label": label} for row, label in enumerate(labels)]
+                    for split, labels in {
+                        "train": [1.0, 2.0],
+                        "tuning": [3.0],
+                        "selection": [1.0, 5.0],
+                        "holdout": [2.0],
+                    }.items()
+                },
+                "data_quality": {"seed": 42},
+                "task_type": "regression",
+            }
+        ),
+        encoding="utf-8",
+    )
+    model = dsl.Model(uri=str(tmp_path / "model"))
+    leaderboard = dsl.HTML(uri=str(tmp_path / "leaderboard.html"))
+    result = autogluon_multimodal_models_training.python_func(
+        str(split_path),
+        model,
+        leaderboard,
+        dsl.Artifact(uri=str(tmp_path / "status")),
+        dsl.Artifact(uri=str(tmp_path / "experiment")),
+        use_gpu=False,
+        eval_metric=eval_metric,
+    )
+
+    model_dir = Path(result)
+    assert model_dir.name == winner
+    metadata = json.loads((model_dir / "model.json").read_text())
+    assert metadata["rank"] == 1
+    assert metadata["task_type"] == "regression"
+    assert metadata["eval_metric"] == {
+        "name": eval_metric or "root_mean_squared_error",
+        "higher_is_better": False,
+        "split": "selection",
+    }
+    assert "class_order" not in metadata
+    results = model_dir / "metrics"
+    holdout = json.loads((results / "metrics.json").read_text())
+    expected_error = 1.0 if winner == "resnet18" else 1.2
+    expected_holdout = {"root_mean_squared_error": expected_error, "mean_absolute_error": expected_error}
+    assert holdout == pytest.approx(expected_holdout)
+    assert metadata["metrics"]["test_data"] == holdout
+    assert {path.name for path in results.iterdir()} == {
+        "metrics.json",
+        "holdout_metrics.json",
+        "selection_metrics.json",
+        "training_summary.json",
+    }
+    first, second = json.loads(leaderboard.metadata["data"])
+    assert first["model"] == winner
+    assert (
+        first[f"selection_{metadata['eval_metric']['name']}"] < second[f"selection_{metadata['eval_metric']['name']}"]
+    )
+    assert f"by <b>selection {ranking_label}</b>" in Path(leaderboard.path).read_text()
+
+    notebook = json.loads((Path(model.path) / metadata["location"]["notebook"]).read_text())
+    displayed = []
+    image_file = tmp_path / "example.jpg"
+    image_file.touch()
+    namespace = {
+        "json": json,
+        "model_dir": model_dir,
+        "metadata": metadata,
+        "image_file": image_file,
+        "display": displayed.append,
+    }
+    for cell in notebook["cells"][2:]:
+        exec("".join(cell["source"]), namespace)
+    assert len(displayed) == 1

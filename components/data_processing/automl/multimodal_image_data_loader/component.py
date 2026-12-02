@@ -1,4 +1,4 @@
-"""Stage and split an S3 image classification dataset."""
+"""Stage and split an S3 image prediction dataset."""
 
 from kfp import dsl
 from kfp_components.components.training.automl.shared import component_status as status_module
@@ -35,8 +35,8 @@ def multimodal_image_data_loader(
         bucket_name: S3 bucket containing the manifest and images.
         file_key: CSV manifest object key. Image keys are relative to its directory.
         image_columns: One manifest column holding JPEG or PNG object keys.
-        label_column: Manifest column holding the class label.
-        task_type: binary or multiclass.
+        label_column: Manifest column holding the class label or numeric regression target.
+        task_type: binary, multiclass, or regression.
         task_family: image_prediction.
         workspace_path: Run-scoped workspace shared with the trainer.
         data_quality: Aggregate validation and split information.
@@ -52,6 +52,7 @@ def multimodal_image_data_loader(
     import io
     import json
     import logging
+    import math
     import os
     from collections import Counter, defaultdict
     from contextlib import closing
@@ -72,8 +73,9 @@ def multimodal_image_data_loader(
     with ComponentStatusTracker(component_status.path, "multimodal_image_data_loader") as status:
         status.set_metadata(display_name="Load image dataset")
         with status.stage("validate_manifest"):
-            if task_family != "image_prediction" or task_type not in {"binary", "multiclass"}:
-                raise ValueError("Use image_prediction with task_type binary or multiclass.")
+            if task_family != "image_prediction" or task_type not in {"binary", "multiclass", "regression"}:
+                raise ValueError("Use image_prediction with task_type binary, multiclass, or regression.")
+            is_regression = task_type == "regression"
             if len(image_columns) != 1 or not image_columns[0].strip() or image_columns[0] == label_column:
                 raise ValueError("Declare one image column distinct from the label column.")
             image_column = image_columns[0]
@@ -157,27 +159,35 @@ def multimodal_image_data_loader(
                         if row_number > 10_001:
                             raise ValueError("The prototype accepts at most 10,000 manifest rows.")
                         key, label = row[image_column], row[label_column]
-                        if (
-                            not isinstance(key, str)
-                            or not relative_key(key)
-                            or not label
-                            or not label.strip()
-                            or None in row
-                        ):
-                            raise ValueError(f"CSV row {row_number} requires a relative image key and a class label.")
-                        rows.append((key, label.strip()))
+                        if not isinstance(key, str) or not relative_key(key) or None in row:
+                            raise ValueError(f"CSV row {row_number} requires a relative image key and a label.")
+                        label = (label or "").strip()
+                        if is_regression:
+                            try:
+                                label = float(label)
+                            except ValueError:
+                                raise ValueError(f"CSV row {row_number} requires a finite numeric target.") from None
+                            if not math.isfinite(label):
+                                raise ValueError(f"CSV row {row_number} requires a finite numeric target.")
+                        elif not label:
+                            raise ValueError(f"CSV row {row_number} requires a class label.")
+                        rows.append((key, label))
                 except (UnicodeError, csv.Error):
                     raise ValueError("The manifest must be a well-formed UTF-8 CSV.") from None
                 return manifest, rows
 
             manifest, rows = read_manifest(bucket_name, file_key)
+            if is_regression and not rows:
+                raise ValueError("The training manifest must contain at least one row.")
             train_labels = {label for _, label in rows}
             class_count = len(train_labels)
             if (task_type == "binary" and class_count != 2) or (task_type == "multiclass" and class_count < 3):
                 raise ValueError("Binary requires two classes. Multiclass requires at least three.")
             if test_key:
                 external_manifest, test_rows = read_manifest(test_bucket, test_key, "test ")
-                if {label for _, label in test_rows} != train_labels:
+                if not test_rows:
+                    raise ValueError("The test manifest must contain at least one row.")
+                if not is_regression and {label for _, label in test_rows} != train_labels:
                     raise ValueError(
                         "The test manifest must contain exactly the same classes as the training manifest."
                     )
@@ -218,7 +228,8 @@ def multimodal_image_data_loader(
                         relative_path = f"images/{digest}.{suffix}"
                         (data_dir / relative_path).write_bytes(data)
                         by_digest[digest] = (relative_path, label)
-                        groups[label].append(digest)
+                        if not is_regression:
+                            groups[label].append(digest)
                         formats[image_format] += 1
                     by_image[key] = digest
                 if by_digest[by_image[key]][1] != label:
@@ -244,7 +255,10 @@ def multimodal_image_data_loader(
         with status.stage("split_dataset"):
             split_rows = {"train": [], "tuning": [], "selection": [], "holdout": []}
             rng = Random(seed)
-            for label, digests in sorted(groups.items()):
+            if is_regression and len(by_digest) < 5:
+                raise ValueError("Regression needs at least five distinct images for the four splits.")
+            split_groups = [list(by_digest)] if is_regression else [digests for _, digests in sorted(groups.items())]
+            for digests in split_groups:
                 if len(digests) < 4:
                     raise ValueError("Each class needs at least four distinct images for the four splits.")
                 digests.sort()
@@ -257,7 +271,9 @@ def multimodal_image_data_loader(
                     digests[:holdout_count],
                 )
                 for name, selection in zip(split_rows, selections, strict=True):
-                    split_rows[name].extend({"image": by_digest[digest][0], "label": label} for digest in selection)
+                    split_rows[name].extend(
+                        {"image": by_digest[digest][0], "label": by_digest[digest][1]} for digest in selection
+                    )
             if test_summary is not None:
                 split_rows["holdout"] = [{"image": image, "label": label} for image, label in test_images.values()]
             for split in split_rows.values():
@@ -271,9 +287,10 @@ def multimodal_image_data_loader(
                 "duplicate_rows": len(rows) - len(by_digest),
                 "image_formats": dict(formats),
                 "staged_image_bytes": train_bytes,
-                "distinct_images_per_class": sorted(map(len, groups.values())),
                 "split_sizes": {name: len(split) for name, split in split_rows.items()},
             }
+            if not is_regression:
+                quality["distinct_images_per_class"] = sorted(map(len, groups.values()))
             if test_summary is not None:
                 quality["external_test"] = test_summary
             split_path = data_dir / "splits.json"

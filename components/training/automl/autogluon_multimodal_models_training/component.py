@@ -1,4 +1,4 @@
-"""Train and package the curated AutoMM image classifiers."""
+"""Train and package the curated AutoMM image predictors."""
 
 from pathlib import Path
 from shutil import copy2
@@ -56,7 +56,8 @@ def autogluon_multimodal_models_training(
         component_status: Stage status for training, ranking, holdout evaluation, and publishing.
         experiment_notebook: Run-level notebook for reproducing the experiment.
         use_gpu: Require one GPU. Disable only for development smoke tests.
-        eval_metric: Selection metric (accuracy, balanced_accuracy, or f1_macro). Defaults to accuracy.
+        eval_metric: Classification supports accuracy (default), balanced_accuracy, or f1_macro.
+            Regression supports root_mean_squared_error (default) or mean_absolute_error.
         positive_class: Optional binary positive label for holdout curves.
         run_id: Source KFP run ID for the experiment notebook.
 
@@ -66,14 +67,17 @@ def autogluon_multimodal_models_training(
     import json
     import logging
     from importlib.metadata import version
+    from math import isfinite, sqrt
     from pathlib import Path
     from statistics import mean
     from tempfile import TemporaryDirectory
     from time import monotonic
 
+    import numpy as np
     import pandas as pd
     import torch
     from autogluon.multimodal import MultiModalPredictor
+    from sklearn.metrics import mean_absolute_error, mean_squared_error
 
     if "__KFP_EMBEDDED_ASSET_DIR" in globals():
         import leaderboard_utils
@@ -94,7 +98,6 @@ def autogluon_multimodal_models_training(
     checkpoint_license = "Apache-2.0"
     budget = 600
     notebook_relpath = "notebooks/automl_multimodal_predictor_notebook.ipynb"
-    metric_labels = {"accuracy": "accuracy", "balanced_accuracy": "balanced accuracy", "f1_macro": "macro F1"}
 
     def write_json(path, data):
         path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
@@ -104,6 +107,17 @@ def autogluon_multimodal_models_training(
         predictor.set_num_gpus(int(use_gpu))
         features = data[["image"]]
         predictions = predictor.predict(features, as_pandas=False)
+        if is_regression:
+            # AutoMM squeezes a single regression prediction into a scalar.
+            predictions = np.atleast_1d(predictions)
+            scores = {
+                "root_mean_squared_error": sqrt(mean_squared_error(data["label"], predictions)),
+                "mean_absolute_error": float(mean_absolute_error(data["label"], predictions)),
+            }
+            if not all(map(isfinite, scores.values())):
+                raise ValueError("Regression evaluation produced a non-finite score.")
+            return scores, None, None, None
+
         labels = [str(label) for label in predictor.class_labels]
         index = {label: pos for pos, label in enumerate(labels)}
         matrix = [[0] * len(labels) for _ in labels]
@@ -157,7 +171,7 @@ def autogluon_multimodal_models_training(
         predictor = MultiModalPredictor(
             label="label",
             problem_type=staged["task_type"],
-            eval_metric="accuracy",
+            eval_metric=checkpoint_metric,
             path=str(scratch / "fit"),
             verbosity=0,
         )
@@ -193,9 +207,20 @@ def autogluon_multimodal_models_training(
             split_path = Path(split_manifest_path)
             staged = json.loads(split_path.read_text(encoding="utf-8"))
             frames = {split: frame(staged["splits"][split]) for split in ("train", "tuning", "selection", "holdout")}
-            ranking_metric = eval_metric.strip() or "accuracy"
+            is_regression = staged["task_type"] == "regression"
+            if is_regression:
+                metric_labels = {"root_mean_squared_error": "RMSE", "mean_absolute_error": "MAE"}
+                checkpoint_metric = "root_mean_squared_error"
+            else:
+                metric_labels = {
+                    "accuracy": "accuracy",
+                    "balanced_accuracy": "balanced accuracy",
+                    "f1_macro": "macro F1",
+                }
+                checkpoint_metric = "accuracy"
+            ranking_metric = eval_metric.strip() or checkpoint_metric
             if ranking_metric not in metric_labels:
-                raise ValueError("eval_metric must be accuracy, balanced_accuracy, or f1_macro.")
+                raise ValueError(f"eval_metric for {staged['task_type']} must be one of: {', '.join(metric_labels)}.")
             positive_class = positive_class.strip()
             if positive_class and (
                 staged["task_type"] != "binary" or positive_class not in set(frames["train"]["label"])
@@ -227,7 +252,8 @@ def autogluon_multimodal_models_training(
                             results_dir / "selection_metrics.json",
                             {"split": "selection", "row_count": len(frames["selection"]), **selection},
                         )
-                        write_json(results_dir / "selection_confusion_matrix.json", confusion)
+                        if confusion is not None:
+                            write_json(results_dir / "selection_confusion_matrix.json", confusion)
                         write_json(
                             results_dir / "training_summary.json",
                             {"fit_seconds": fit_seconds, "device": "gpu" if use_gpu else "cpu"},
@@ -259,13 +285,13 @@ def autogluon_multimodal_models_training(
                                 },
                                 "task_family": "image_prediction",
                                 "task_type": staged["task_type"],
-                                "class_order": list(confusion),
+                                **({"class_order": list(confusion)} if confusion is not None else {}),
                                 "input_schema": {
                                     "image": {"type": "image", "column": "image", "formats": ["jpeg", "png"]}
                                 },
                                 "eval_metric": {
                                     "name": ranking_metric,
-                                    "higher_is_better": True,
+                                    "higher_is_better": not is_regression,
                                     "split": "selection",
                                 },
                                 "metrics": {"selection": selection, "test_data": {}},
@@ -300,7 +326,7 @@ def autogluon_multimodal_models_training(
             status.record("train_backbones", "completed", metrics={"completed": len(candidates), "failed": len(failed)})
 
         with status.stage("rank_backbones"):
-            candidates.sort(key=lambda candidate: candidate[f"selection_{ranking_metric}"], reverse=True)
+            candidates.sort(key=lambda candidate: candidate[f"selection_{ranking_metric}"], reverse=not is_regression)
             for rank, candidate in enumerate(candidates, start=1):
                 candidate["rank"] = rank
                 metadata_path = model_dir / candidate["model"] / "model.json"
@@ -323,8 +349,9 @@ def autogluon_multimodal_models_training(
                     results_dir / "holdout_metrics.json",
                     {"split": "holdout", "row_count": len(frames["holdout"]), **scores},
                 )
-                write_json(results_dir / "confusion_matrix.json", confusion)
-                write_json(results_dir / "classification_report.json", {"split": "holdout", **report})
+                if report is not None:
+                    write_json(results_dir / "confusion_matrix.json", confusion)
+                    write_json(results_dir / "classification_report.json", {"split": "holdout", **report})
                 if curves is not None:
                     write_json(results_dir / "curves.json", curves)
                 candidate["holdout_status"] = "completed"
@@ -350,13 +377,9 @@ def autogluon_multimodal_models_training(
                 "checkpoint": "Checkpoint",
                 "checkpoint_license": "Weight license",
                 "status": "Training status",
-                "selection_accuracy": "Selection accuracy",
-                "selection_balanced_accuracy": "Selection balanced accuracy",
-                "selection_f1_macro": "Selection macro F1",
+                **{f"selection_{metric}": f"Selection {label}" for metric, label in metric_labels.items()},
                 "holdout_status": "Holdout status",
-                "holdout_accuracy": "Holdout accuracy",
-                "holdout_balanced_accuracy": "Holdout balanced accuracy",
-                "holdout_f1_macro": "Holdout macro F1",
+                **{f"holdout_{metric}": f"Holdout {label}" for metric, label in metric_labels.items()},
                 "fit_seconds": "Fit time (s)",
             }
             if failed:

@@ -1,6 +1,6 @@
 ---
 name: autogluon-multimodal-training-pipeline
-description: Prototype AutoMM image classification from S3 to an offline-loadable predictor.
+description: Prototype AutoMM image classification and regression from S3 to an offline-loadable predictor.
 stability: alpha
 dependencies:
   kubeflow:
@@ -10,4 +10,4 @@ tags:
   - training
   - automl
   - multimodal
-lastVerified: 2026-11-30T00:00:00Z
+lastVerified: 2026-12-02T00:00:00Z

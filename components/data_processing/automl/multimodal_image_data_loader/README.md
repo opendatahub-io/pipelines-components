@@ -13,8 +13,8 @@ Validate an image manifest, stage images, and write four fixed dataset splits.
 | `bucket_name` | `str` | `None` | S3 bucket containing the manifest and images. |
 | `file_key` | `str` | `None` | CSV manifest object key. Image keys are relative to its directory. |
 | `image_columns` | `list[str]` | `None` | One manifest column holding JPEG or PNG object keys. |
-| `label_column` | `str` | `None` | Manifest column holding the class label. |
-| `task_type` | `str` | `None` | binary or multiclass. |
+| `label_column` | `str` | `None` | Manifest column holding the class label or numeric regression target. |
+| `task_type` | `str` | `None` | binary, multiclass, or regression. |
 | `task_family` | `str` | `None` | image_prediction. |
 | `workspace_path` | `str` | `None` | Run-scoped workspace shared with the trainer. |
 | `data_quality` | `dsl.Output[dsl.Artifact]` | `None` | Aggregate validation and split information. |
@@ -31,7 +31,7 @@ Validate an image manifest, stage images, and write four fixed dataset splits.
 ## Metadata 🗂️
 
 - **Name**: multimodal_image_data_loader
-- **Description**: Validate, stage, and split an S3 image classification dataset.
+- **Description**: Validate, stage, and split an S3 image classification or regression dataset.
 - **Stability**: alpha
 - **Dependencies**:
   - Kubeflow:
@@ -40,7 +40,7 @@ Validate an image manifest, stage images, and write four fixed dataset splits.
   - data-processing
   - automl
   - multimodal
-- **Last Verified**: 2026-11-26 00:00:00+00:00
+- **Last Verified**: 2026-12-02 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:

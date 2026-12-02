@@ -16,7 +16,7 @@ Train curated AutoMM backbones sequentially, rank on selection, and report holdo
 | `component_status` | `dsl.Output[dsl.Artifact]` | `None` | Stage status for training, ranking, holdout evaluation, and publishing. |
 | `experiment_notebook` | `dsl.Output[dsl.Artifact]` | `None` | Run-level notebook for reproducing the experiment. |
 | `use_gpu` | `bool` | `True` | Require one GPU. Disable only for development smoke tests. |
-| `eval_metric` | `str` | `""` | Selection metric (accuracy, balanced_accuracy, or f1_macro). Defaults to accuracy. |
+| `eval_metric` | `str` | `""` | Classification supports accuracy (default), balanced_accuracy, or f1_macro. Regression supports root_mean_squared_error (default) or mean_absolute_error. |
 | `positive_class` | `str` | `""` | Optional binary positive label for holdout curves. |
 | `run_id` | `str` | `""` | Source KFP run ID for the experiment notebook. |
 
@@ -29,7 +29,7 @@ Train curated AutoMM backbones sequentially, rank on selection, and report holdo
 ## Metadata 🗂️
 
 - **Name**: autogluon_multimodal_models_training
-- **Description**: Train, rank, and export curated AutoMM image classification predictors.
+- **Description**: Train, rank, and export curated AutoMM image classifiers and regressors.
 - **Stability**: alpha
 - **Dependencies**:
   - Kubeflow:
@@ -38,7 +38,7 @@ Train curated AutoMM backbones sequentially, rank on selection, and report holdo
   - training
   - automl
   - multimodal
-- **Last Verified**: 2026-11-30 00:00:00+00:00
+- **Last Verified**: 2026-12-02 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:
@@ -58,8 +58,9 @@ The trainer uses the published PyTorch 2.8.0 CUDA 12.8 runtime and installs
 AutoMM at startup. Pass the split manifest returned by the image loader and use
 the same run-scoped workspace. Training compares ResNet-18 and MobileNetV3 Small
 sequentially with a 600-second fit budget per candidate. The component freezes the
-ranking on the selected metric, then reports accuracy, balanced accuracy, and
-confusion matrices on the holdout.
+ranking on the selection split and reports holdout scores separately.
+Classification reports accuracy, balanced accuracy, and macro F1. Regression
+reports RMSE and MAE, with smaller errors ranking first.
 
 Each completed backbone directory contains `predictor/`, `model.json`, `metrics/`,
 and the generated predictor notebook under `notebooks/`. The HTML leaderboard
@@ -70,8 +71,8 @@ records the training stages and candidate counts.
 
 | File under `metrics/` | Contents |
 | --- | --- |
-| `metrics.json` | Flat holdout metrics, including accuracy, balanced accuracy, and macro F1. |
-| `selection_metrics.json` | Selection accuracy, balanced accuracy, and macro F1, with the split name and row count. |
+| `metrics.json` | Flat holdout metrics for the task. |
+| `selection_metrics.json` | Task metrics on the selection split, with the split name and row count. |
 | `holdout_metrics.json` | Holdout metrics with the split name and row count. |
 | `confusion_matrix.json` | Holdout counts keyed by actual class, then by predicted class. |
 | `selection_confusion_matrix.json` | The same label-keyed counts for the selection split. |
@@ -79,10 +80,11 @@ records the training stages and candidate counts.
 | `curves.json` | Holdout ROC and precision–recall curves using the tabular AutoML schema. Binary runs record the configured positive class or the second predictor class by default. Multiclass runs report one-vs-rest curves. The file is present when curve generation succeeds. |
 | `training_summary.json` | Fit duration and training device. |
 
+The confusion matrices, classification report, and curves are generated for classification tasks.
+
 `model.json` includes the leaderboard rank, holdout scores in `metrics.test_data`,
 and predictor, notebook, and metrics paths relative to the model artifact root.
 The model artifact attaches `model_names` and `context.models` for consumers.
-The KFP Metrics output carries the top-ranked model's scalar scores.
 
 See the [AutoMM prototype pipeline](../../../../pipelines/training/automl/autogluon_multimodal_training_pipeline/README.md)
 for runtime requirements and the local prediction notebook.

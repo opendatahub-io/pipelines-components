@@ -1,4 +1,4 @@
-"""Build the prototype image classification pipeline."""
+"""Build the prototype image classification and regression pipeline."""
 
 from typing import NamedTuple
 
@@ -88,17 +88,18 @@ def create_autogluon_multimodal_training_pipeline(
         test_data_bucket_name: str = "",
         test_data_file_key: str = "",
     ) -> MultimodalOutputs:
-        """Train a curated AutoMM image-classification sweep and publish standalone predictors.
+        """Train AutoMM image classifiers or regressors and publish standalone predictors.
 
         Args:
             train_data_secret_name: Name of the S3 Connection Secret in the run namespace.
             train_data_bucket_name: Bucket containing the manifest and images.
             train_data_file_key: S3 key of the CSV manifest. Image keys are relative to its directory.
-            label_column: Label column in the manifest.
+            label_column: Class label or numeric regression target in the manifest.
             image_columns: Exactly one column containing relative JPEG or PNG image keys.
-            task_type: binary or multiclass.
+            task_type: binary, multiclass, or regression.
             task_family: image_prediction, the only task family supported by this prototype.
-            eval_metric: Rank by accuracy (default), balanced_accuracy, or f1_macro on selection.
+            eval_metric: Rank classifiers by accuracy (default), balanced_accuracy, or f1_macro.
+                Rank regressors by root_mean_squared_error (default) or mean_absolute_error.
             positive_class: Optional binary positive label for holdout ROC and precision-recall curves.
             test_data_bucket_name: Optional bucket for an independent test manifest, using the same S3 Connection.
             test_data_file_key: Optional test CSV object key, paired with test_data_bucket_name.

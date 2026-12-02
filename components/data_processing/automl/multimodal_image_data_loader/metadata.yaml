@@ -1,6 +1,6 @@
 ---
 name: multimodal_image_data_loader
-description: Validate, stage, and split an S3 image classification dataset.
+description: Validate, stage, and split an S3 image classification or regression dataset.
 stability: alpha
 dependencies:
   kubeflow:
@@ -10,4 +10,4 @@ tags:
   - data-processing
   - automl
   - multimodal
-lastVerified: 2026-11-26T00:00:00Z
+lastVerified: 2026-12-02T00:00:00Z

@@ -4,7 +4,7 @@
 
 ## Overview 🧾
 
-Train a curated AutoMM image-classification sweep and publish standalone predictors.
+Train AutoMM image classifiers or regressors and publish standalone predictors.
 
 ## Inputs 📥
 
@@ -13,11 +13,11 @@ Train a curated AutoMM image-classification sweep and publish standalone predict
 | `train_data_secret_name` | `str` | `None` | Name of the S3 Connection Secret in the run namespace. |
 | `train_data_bucket_name` | `str` | `None` | Bucket containing the manifest and images. |
 | `train_data_file_key` | `str` | `None` | S3 key of the CSV manifest. Image keys are relative to its directory. |
-| `label_column` | `str` | `None` | Label column in the manifest. |
+| `label_column` | `str` | `None` | Class label or numeric regression target in the manifest. |
 | `image_columns` | `list[str]` | `None` | Exactly one column containing relative JPEG or PNG image keys. |
-| `task_type` | `str` | `None` | binary or multiclass. |
+| `task_type` | `str` | `None` | binary, multiclass, or regression. |
 | `task_family` | `str` | `image_prediction` | image_prediction, the only task family supported by this prototype. |
-| `eval_metric` | `str` | `""` | Rank by accuracy (default), balanced_accuracy, or f1_macro on selection. |
+| `eval_metric` | `str` | `""` | Rank classifiers by accuracy (default), balanced_accuracy, or f1_macro. Rank regressors by root_mean_squared_error (default) or mean_absolute_error. |
 | `positive_class` | `str` | `""` | Optional binary positive label for holdout ROC and precision-recall curves. |
 | `test_data_bucket_name` | `str` | `""` | Optional bucket for an independent test manifest, using the same S3 Connection. |
 | `test_data_file_key` | `str` | `""` | Optional test CSV object key, paired with test_data_bucket_name. |
@@ -31,7 +31,7 @@ Train a curated AutoMM image-classification sweep and publish standalone predict
 ## Metadata 🗂️
 
 - **Name**: autogluon-multimodal-training-pipeline
-- **Description**: Prototype AutoMM image classification from S3 to an offline-loadable predictor.
+- **Description**: Prototype AutoMM image classification and regression from S3 to an offline-loadable predictor.
 - **Stability**: alpha
 - **Dependencies**:
   - Kubeflow:
@@ -40,7 +40,7 @@ Train a curated AutoMM image-classification sweep and publish standalone predict
   - training
   - automl
   - multimodal
-- **Last Verified**: 2026-11-30 00:00:00+00:00
+- **Last Verified**: 2026-12-02 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:
@@ -58,7 +58,7 @@ Train a curated AutoMM image-classification sweep and publish standalone predict
 
 This pipeline trains two curated image backbones sequentially on one GPU and
 packages each completed predictor for offline notebook use.
-It supports image-only binary and multiclass classification. Compile and submit
+It supports image-only binary and multiclass classification and regression. Compile and submit
 it through the Kubeflow Pipelines SDK or upload the compiled YAML manually.
 
 ### Prepare the data and Connection
@@ -74,11 +74,22 @@ images/shoe-01.jpg,shoe
 images/bag-01.png,bag
 ```
 
-Use at least four distinct images per class so each class can appear in the
-training, tuning, selection, and holdout splits. Use a larger dataset for a meaningful quality
-check. The loader requires two classes for binary classification or at least
-three for multiclass. It deduplicates byte-identical images before creating the
-splits, rejects conflicting labels for duplicates, and fails on unreadable images.
+Classification requires two classes for binary or at least three for multiclass, with
+at least four distinct images per class for stratified splits.
+
+For regression, set `task_type=regression` and point `label_column` to a finite
+numeric target such as `price`. Use at least five distinct images for the
+deterministic random splits, with at least two images reserved for training.
+
+```csv
+image_key,price
+images/shoe-01.jpg,49.95
+images/bag-01.png,25.50
+```
+
+Use a larger dataset for a meaningful quality check. The loader deduplicates
+byte-identical images before splitting, rejects conflicting labels or targets for
+duplicates, and fails on unreadable images.
 
 Create or select an S3 Connection Secret in the run namespace. Use the existing
 AutoML keys `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_S3_ENDPOINT`.
@@ -89,8 +100,9 @@ and the total staged image data to 4 GiB.
 
 For independent holdout evaluation, provide both `test_data_bucket_name` and
 `test_data_file_key`. The test manifest uses the same S3 Connection and
-columns, covers the training classes, and resolves image keys relative to its
-own directory. The loader rejects byte-identical images shared with the
+columns, and resolves image keys relative to its own directory. For classification,
+it must cover the same classes as training. Regression holdout targets can differ
+from the training targets. The loader rejects byte-identical images shared with the
 training manifest. The external test set replaces only the holdout set.
 
 ### Compile and run
@@ -146,9 +158,10 @@ The sweep uses these exact TIMM pretrained checkpoints:
 | MobileNetV3 Small | [`mobilenetv3_small_100.lamb_in1k`](https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k) | Apache-2.0 |
 
 Each fit has a 600-second budget and uses the same training and tuning splits.
-The HTML leaderboard ranks completed models by selection accuracy by default.
-Set `eval_metric` to `balanced_accuracy` or `f1_macro` to change the ranking.
-AutoMM uses tuning accuracy for checkpoint selection in each fit. The leaderboard
+The HTML leaderboard ranks classifiers by selection accuracy, balanced accuracy,
+or macro F1. It ranks regressors by lowest selection RMSE (default) or MAE.
+AutoMM uses tuning accuracy or tuning RMSE for checkpoint selection, depending on
+the task. The leaderboard
 reports holdout scores separately and records fit durations, failures, and artifact
 locations. For binary curves, set `positive_class` to the desired training label
 or use the second predictor class by default. A successful run requires at least
@@ -171,12 +184,12 @@ environment with the same AutoMM and PyTorch versions. Open the generated
 `notebooks/automl_multimodal_predictor_notebook.ipynb` in that directory.
 Provide a local JPEG or PNG and execute the notebook in a fresh kernel. To verify
 offline inference, make the model directory and image available locally before
-blocking network access. The notebook displays the saved holdout scores, per-class
-report, and confusion matrix. It also loads the saved predictor to show its
-prediction and class probabilities.
+blocking network access. The notebook displays the saved holdout scores and loads
+the predictor to score the image. For classification, it also shows per-class
+diagnostics and probabilities.
 
-The model contains the standalone predictor under `predictor/`, its class order
-and input schema in `model.json`, and the selection and holdout evaluation
+The model contains the standalone predictor under `predictor/`, its input schema
+in `model.json`, and the selection and holdout evaluation
 results under `metrics/`. The run also publishes a shared data-quality summary.
 See the [evaluation file layouts](../../../../components/training/automl/autogluon_multimodal_models_training/README.md#evaluation-files)
 for confusion matrices, per-class metrics, and ROC and precision–recall curves.
