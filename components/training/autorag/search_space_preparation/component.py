@@ -65,6 +65,7 @@ def search_space_preparation(
     PRESET_CHUNK_SIZES = {"speed": [128, 256, 512], "balanced": [512, 1024]}
     PRESET_CHUNK_OVERLAPS = {"speed": [32, 64], "balanced": [0, 128, 256]}
 
+    preset = (preset or "").strip() or "speed"
     if preset not in VALID_PRESETS:
         raise ValueError(f"preset must be one of {VALID_PRESETS}; got {preset!r}.")
 
