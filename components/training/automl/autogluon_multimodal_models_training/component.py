@@ -91,11 +91,11 @@ def autogluon_multimodal_models_training(
     logging.basicConfig()
     logging.getLogger(ComponentStatusTracker.__module__).setLevel(logging.INFO)
     logger = logging.getLogger(__name__)
-    backbones = {
-        "resnet18": "resnet18.a1_in1k",
-        "mobilenetv3_small_100": "mobilenetv3_small_100.lamb_in1k",
-    }
-    checkpoint_license = "Apache-2.0"
+    checkpoints = (
+        ("mobilenetv3_small_100.lamb_in1k", "Apache-2.0"),
+        ("efficientnet_b0.ra_in1k", "Apache-2.0"),
+        ("swin_tiny_patch4_window7_224.ms_in1k", "MIT"),
+    )
     budget = 600
     notebook_relpath = "notebooks/automl_multimodal_predictor_notebook.ipynb"
 
@@ -240,7 +240,8 @@ def autogluon_multimodal_models_training(
         candidates = []
         failed = []
         with status.stage("train_backbones"):
-            for backbone, checkpoint in backbones.items():
+            for checkpoint, checkpoint_license in checkpoints:
+                backbone = checkpoint.partition(".")[0]
                 status.record("train_backbones", "running", message={"level": "info", "text": f"Training {backbone}."})
                 try:
                     with TemporaryDirectory(dir=model_dir) as candidate_work:

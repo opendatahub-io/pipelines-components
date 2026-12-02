@@ -56,7 +56,7 @@ Train AutoMM image classifiers or regressors and publish standalone predictors.
 
 ## Prototype workflow
 
-This pipeline trains two curated image backbones sequentially on one GPU and
+This pipeline trains three curated image backbones sequentially on one GPU and
 packages each completed predictor for offline notebook use.
 It supports image-only binary and multiclass classification and regression. Compile and submit
 it through the Kubeflow Pipelines SDK or upload the compiled YAML manually.
@@ -154,8 +154,9 @@ The sweep uses these exact TIMM pretrained checkpoints:
 
 | Backbone | Checkpoint | Weight license |
 | --- | --- | --- |
-| ResNet-18 | [`resnet18.a1_in1k`](https://huggingface.co/timm/resnet18.a1_in1k) | Apache-2.0 |
 | MobileNetV3 Small | [`mobilenetv3_small_100.lamb_in1k`](https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k) | Apache-2.0 |
+| EfficientNet-B0 | [`efficientnet_b0.ra_in1k`](https://huggingface.co/timm/efficientnet_b0.ra_in1k) | Apache-2.0 |
+| Swin-Tiny | [`swin_tiny_patch4_window7_224.ms_in1k`](https://huggingface.co/timm/swin_tiny_patch4_window7_224.ms_in1k) | MIT |
 
 Each fit has a 600-second budget and uses the same training and tuning splits.
 The HTML leaderboard ranks classifiers by selection accuracy, balanced accuracy,

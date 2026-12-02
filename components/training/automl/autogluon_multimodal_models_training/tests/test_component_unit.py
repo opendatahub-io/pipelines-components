@@ -11,6 +11,12 @@ from kfp import dsl
 
 from ..component import autogluon_multimodal_models_training
 
+CHECKPOINT_LICENSES = {
+    "mobilenetv3_small_100.lamb_in1k": "Apache-2.0",
+    "efficientnet_b0.ra_in1k": "Apache-2.0",
+    "swin_tiny_patch4_window7_224.ms_in1k": "MIT",
+}
+
 
 @pytest.mark.parametrize(("fail_mobilenet", "fail_holdout"), [(False, False), (True, False), (False, True)])
 def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
@@ -37,7 +43,7 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
             assert hyperparameters["env.num_gpus"] == 0
             assert standalone is True
             checkpoint = hyperparameters["model.timm_image.checkpoint_name"]
-            assert checkpoint in {"resnet18.a1_in1k", "mobilenetv3_small_100.lamb_in1k"}
+            assert checkpoint in CHECKPOINT_LICENSES
             self.backbone = checkpoint.partition(".")[0]
             calls.append(("fit", self.backbone))
             if fail_mobilenet and self.backbone.startswith("mobile"):
@@ -114,16 +120,18 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
         *arguments, use_gpu=False, eval_metric=ranking_metric, positive_class=positive_class, run_id="source-run-id"
     )
 
-    resnet = "resnet18"
-    mobile = "mobilenetv3_small_100"
-    winner = resnet if fail_mobilenet else mobile
+    mobile, efficientnet, swin = (checkpoint.partition(".")[0] for checkpoint in CHECKPOINT_LICENSES)
+    winner = efficientnet if fail_mobilenet else mobile
     assert result == f"{model.uri}/{winner}"
-    assert calls[:3] == [("fit", resnet), ("selection", resnet), ("fit", mobile)]
+    expected_calls = [("fit", mobile)]
     if fail_mobilenet:
-        assert calls[3:] == [("holdout", resnet)]
         assert not (Path(model.path) / mobile).exists()
     else:
-        assert calls[3:] == [("selection", mobile), ("holdout", mobile), ("holdout", resnet)]
+        expected_calls.append(("selection", mobile))
+    expected_calls.extend((stage, backbone) for backbone in (efficientnet, swin) for stage in ("fit", "selection"))
+    ranked = [efficientnet, swin] if fail_mobilenet else [mobile, efficientnet, swin]
+    expected_calls.extend(("holdout", backbone) for backbone in ranked)
+    assert calls == expected_calls
 
     metadata = json.loads((Path(result) / "model.json").read_text())
     assert metadata["eval_metric"]["split"] == "selection"
@@ -170,7 +178,15 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     assert '<tr class="rank-1"><td>1</td>' in html
     assert html.count('class="rank-1"') == 1
     assert leaderboard.metadata["display_name"] == "automl_leaderboard"
-    first, second = json.loads(leaderboard.metadata["data"])
+    rows = json.loads(leaderboard.metadata["data"])
+    completed_rows = rows[:-1] if fail_mobilenet else rows
+    assert [row["model"] for row in completed_rows] == ranked
+    for row in completed_rows:
+        expected_license = CHECKPOINT_LICENSES[row["checkpoint"]]
+        assert row["checkpoint_license"] == expected_license
+        row_metadata = json.loads((Path(model.path) / row["model"] / "model.json").read_text())
+        assert row_metadata["checkpoint"]["license"] == expected_license
+    first, second = rows[:2]
     assert first["model"] == winner
     assert first["rank"] == 1
     assert first["holdout_accuracy"] == holdout["accuracy"]
@@ -180,14 +196,13 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     assert first["checkpoint"] == metadata["checkpoint"]["id"]
     assert first["checkpoint_license"] == "Apache-2.0"
     if fail_mobilenet:
-        assert second == {"model": mobile, "status": "failed", "failure_type": "RuntimeError"}
+        assert rows[-1] == {"model": mobile, "status": "failed", "failure_type": "RuntimeError"}
         assert f"<tr><td></td><td>{mobile}</td>" in html
-        assert html.count('class="uri-link"') == 2
         assert 'data-uri=""' not in html
     else:
         assert second["rank"] == 2
         assert second["holdout_accuracy"] > first["holdout_accuracy"]
-        assert html.count('class="uri-link"') == 4
+    assert html.count('class="uri-link"') == 2 * len(ranked)
     notebook = json.loads(Path(first["notebook"]).read_text())
     assert "MultiModalPredictor.load" in "".join(notebook["cells"][-1]["source"])
     assert "classification_report.json" in "".join(notebook["cells"][2]["source"])
@@ -206,11 +221,12 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
         ("publish_results", "completed"),
     ]
     assert status["stages"][1]["metrics"]["failed"] == int(fail_mobilenet)
+    assert status["stages"][1]["metrics"]["completed"] == len(ranked)
 
 
 @pytest.mark.parametrize(
     ("eval_metric", "winner", "ranking_label"),
-    [("", "mobilenetv3_small_100", "RMSE"), ("mean_absolute_error", "resnet18", "MAE")],
+    [("", "mobilenetv3_small_100", "RMSE"), ("mean_absolute_error", "efficientnet_b0", "MAE")],
 )
 def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     tmp_path, monkeypatch, eval_metric, winner, ranking_label
@@ -243,9 +259,11 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
 
         def predict(self, data, *, as_pandas=False):
             assert list(data.columns) == ["image"]
+            if self.backbone == "swin_tiny_patch4_window7_224":
+                return [0.0] * len(data)
             if len(data) == 1:
-                return 1.0 if self.backbone == "resnet18" else 3.2
-            if self.backbone == "resnet18":
+                return 1.0 if self.backbone == "efficientnet_b0" else 3.2
+            if self.backbone == "efficientnet_b0":
                 return [1.0, 9.0]
             return [3.2, 7.2]
 
@@ -300,7 +318,7 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     assert "class_order" not in metadata
     results = model_dir / "metrics"
     holdout = json.loads((results / "metrics.json").read_text())
-    expected_error = 1.0 if winner == "resnet18" else 1.2
+    expected_error = 1.0 if winner == "efficientnet_b0" else 1.2
     expected_holdout = {"root_mean_squared_error": expected_error, "mean_absolute_error": expected_error}
     assert holdout == pytest.approx(expected_holdout)
     assert metadata["metrics"]["test_data"] == holdout
@@ -310,7 +328,10 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
         "selection_metrics.json",
         "training_summary.json",
     }
-    first, second = json.loads(leaderboard.metadata["data"])
+    rows = json.loads(leaderboard.metadata["data"])
+    assert {row["checkpoint"]: row["checkpoint_license"] for row in rows} == CHECKPOINT_LICENSES
+    assert all(row["holdout_status"] == "completed" for row in rows)
+    first, second = rows[:2]
     assert first["model"] == winner
     assert (
         first[f"selection_{metadata['eval_metric']['name']}"] < second[f"selection_{metadata['eval_metric']['name']}"]
