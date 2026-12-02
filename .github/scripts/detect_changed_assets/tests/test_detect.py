@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import os as _real_os
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -40,17 +40,15 @@ class TestGitClientFetchBranch:
 
         client.run.assert_not_called()
 
-    def test_fetch_branch_fetches_origin_main(self):
-        """Test that fetch_branch fetches origin/main."""
+    def test_fetch_branch_does_not_retry_with_shallow_fetch_on_empty_stdout(self):
+        """A successful fetch can return empty stdout."""
         client = GitClient()
         client.run = MagicMock(return_value="")
 
         client.fetch_branch("origin/main")
 
-        # Should attempt full fetch first
-        client.run.assert_any_call(
-            ["fetch", "origin", "main:refs/remotes/origin/main"],
-            check=False,
+        client.run.assert_called_once_with(
+            ["fetch", "origin", "+refs/heads/main:refs/remotes/origin/main"],
         )
 
     def test_fetch_branch_fetches_release_branches(self):
@@ -60,25 +58,9 @@ class TestGitClientFetchBranch:
 
         client.fetch_branch("origin/release-1.11")
 
-        # Should attempt full fetch first
-        client.run.assert_any_call(
-            ["fetch", "origin", "release-1.11:refs/remotes/origin/release-1.11"],
-            check=False,
+        client.run.assert_called_once_with(
+            ["fetch", "origin", "+refs/heads/release-1.11:refs/remotes/origin/release-1.11"],
         )
-
-    def test_fetch_branch_falls_back_to_shallow_fetch(self):
-        """Test that fetch_branch falls back to shallow fetch when full fetch returns empty."""
-        client = GitClient()
-        client.run = MagicMock(return_value="")
-
-        client.fetch_branch("origin/main")
-
-        # Should try full fetch, then shallow fetch
-        expected_calls = [
-            call(["fetch", "origin", "main:refs/remotes/origin/main"], check=False),
-            call(["fetch", "--depth=100", "origin", "main"], check=False),
-        ]
-        client.run.assert_has_calls(expected_calls)
 
 
 class TestParseChangedFiles:

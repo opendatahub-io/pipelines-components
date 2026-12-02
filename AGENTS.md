@@ -100,6 +100,9 @@ Canonical references:
 - [`.github/scripts/README.md`](.github/scripts/README.md)
 - [`.github/actions/detect-changed-assets/README.md`](.github/actions/detect-changed-assets/README.md) (run work only for changed assets in CI)
 
+The changed-assets action requires a full checkout (`fetch-depth: 0`) and preserves its history for merge-base comparisons.
+If the base branch fetch fails, detection stops before calculating the diff.
+
 Use the same validations section below; it applies to repository maintenance changes as well.
 
 ## Repository validations an agent must satisfy
@@ -153,6 +156,6 @@ ai4rag; generation requires ai4rag and Python 3.12+. The optional generator test
 require real ai4rag; see the generator README for local installed-wheel validation.
 Bundled starter-kit sources are package data and are excluded from the KFP import
 guard so their Python 3.12 syntax and application imports remain intact.
-Build the training Containerfile with repository-root context. Preserve the inference
+Build the training and inference Containerfiles with repository-root context. Preserve the inference
 image's dependency boundary and the embedded status/MLflow helpers. See the
 generator README for coordinated release, compiled-pipeline compatibility, and rollback.
