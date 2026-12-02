@@ -35,6 +35,7 @@ Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also inc
 | `run_id` | `str` | `""` | KFP run ID (``dsl.PIPELINE_JOB_ID_PLACEHOLDER``), logged to MLflow. |
 | `run_name` | `str` | `""` | KFP run name (``dsl.PIPELINE_JOB_NAME_PLACEHOLDER``). Logged to MLflow, and used to name the fallback experiment/run when the platform supplies no parent run. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. Omit only for legacy provider-prefixed secrets. |
+| `gpu_acceleration` | `bool` | `False` | Whether optimization used GPU extraction. Saved as the default in each generated ``pattern.json`` indexing pipeline spec. |
 
 ## Usage Examples 🧪
 
@@ -103,7 +104,7 @@ def example_pipeline(
   - Kubeflow:
     - Name: Pipelines, Version: >=2.15.2
   - External Services:
-    - Name: ai4rag, Version: ~=0.25.4
+    - Name: ai4rag, Version: ~=0.27.0
     - Name: MaaS, Version: >=1.0.0
     - Name: Milvus, Version: >=2.0.0
     - Name: PGVector, Version: >=0.5.0
@@ -112,7 +113,7 @@ def example_pipeline(
   - autorag
   - optimization
   - rag-patterns
-- **Last Verified**: 2026-11-18 00:00:00+00:00
+- **Last Verified**: 2026-11-27 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:
