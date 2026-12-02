@@ -29,6 +29,7 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
             assert settings["label"] == "label"
 
         def fit(self, *, train_data, tuning_data, standalone, hyperparameters, **kwargs):
+            assert kwargs["column_types"] == {"image": "image_path"}
             assert [Path(image).name for image in train_data["image"]] == ["train.png"]
             assert [Path(image).name for image in tuning_data["image"]] == ["tune.png"]
             assert hyperparameters["model.names"] == ["timm_image"]
@@ -225,6 +226,7 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
 
         def fit(self, *, train_data, tuning_data, hyperparameters, **kwargs):
             assert train_data["label"].dtype.kind == tuning_data["label"].dtype.kind == "f"
+            assert kwargs["column_types"] == {"image": "image_path", "label": "numerical"}
             self.backbone = hyperparameters["model.timm_image.checkpoint_name"].split(".")[0]
 
         def save(self, path, *, standalone):
@@ -261,7 +263,7 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
                 "splits": {
                     split: [{"image": f"{split}-{row}.png", "label": label} for row, label in enumerate(labels)]
                     for split, labels in {
-                        "train": [1.0, 2.0],
+                        "train": [2.0, 2.0],
                         "tuning": [3.0],
                         "selection": [1.0, 5.0],
                         "holdout": [2.0],

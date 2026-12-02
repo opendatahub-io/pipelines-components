@@ -168,6 +168,10 @@ def autogluon_multimodal_models_training(
         }
 
     def fit_backbone(checkpoint, candidate_dir, scratch):
+        column_types = {"image": "image_path"}
+        if is_regression:
+            # AutoMM treats a constant training label as null during type inference.
+            column_types["label"] = "numerical"
         predictor = MultiModalPredictor(
             label="label",
             problem_type=staged["task_type"],
@@ -181,7 +185,7 @@ def autogluon_multimodal_models_training(
             tuning_data=frames["tuning"],
             time_limit=budget,
             seed=seed,
-            column_types={"image": "image_path"},
+            column_types=column_types,
             hyperparameters={
                 "model.names": ["timm_image"],
                 "model.timm_image.checkpoint_name": checkpoint,

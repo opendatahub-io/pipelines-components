@@ -37,7 +37,7 @@
         },
         {
           "id": "rank_backbones",
-          "description": "Rank completed backbones by selection accuracy."
+          "description": "Rank completed backbones by the configured selection metric."
         },
         {
           "id": "evaluate_holdout",
