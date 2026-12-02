@@ -13,7 +13,7 @@ vector store) go into a ConfigMap, mounted read-only into the pod as
 
 <!-- markdownlint-disable MD013 -->
 ```bash
-oc apply -f - <<'EOF'
+oc apply -n <namespace> -f - <<'EOF'
 ---
 apiVersion: v1
 kind: ConfigMap
