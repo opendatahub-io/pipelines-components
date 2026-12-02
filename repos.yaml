@@ -1,0 +1,77 @@
+# fullsend manifest for opendatahub-io/pipelines-components.
+#
+# This file is the source of truth for fullsend in this repo.
+# fullsend renders .fullsend/config.yaml and the fullsend workflow files
+# (fullsend.yaml, fullsend-fork-pr.yaml and prioritize.yml under
+# .github/workflows/) from it and overwrites any direct edit to those files on
+# the next install.
+#
+# To change a setting or upgrade fullsend:
+#   1. Edit this file (to upgrade, bump github.fullsend_ref to a released tag).
+#   2. Download the fullsend CLI of the SAME release as fullsend_ref:
+#      https://github.com/fullsend-ai/fullsend/releases
+#   3. As a repo admin: fullsend repos install -f repos.yaml --dry-run
+#      then:            fullsend repos install -f repos.yaml
+#   4. Merge the PR that install opens, and commit any edits install makes
+#      to this file.
+#
+# Docs: https://github.com/fullsend-ai/fullsend/blob/main/docs/cli/repos.md
+---
+version: 1
+defaults:
+  inference:
+    auth: vertex-wif
+  config:
+    # fullsend accepts one tracker per repository. Triage, issue creation and
+    # the /fs-* commands can act on issues and pull requests in this org.
+    tracker:
+      github:
+        allowed_targets:
+          orgs:
+            - opendatahub-io
+    # Non-secret GCP project used for Vertex-backed inference. The per-repo
+    # Workload Identity provider lives on the repository entry below.
+    inference:
+      project: it-gcp-adlc-user-rhai
+    # All agents except review are disabled for this installation. Review runs
+    # with pi and a mix of upstream and Vertex-hosted subagent models.
+    agents:
+      - name: code
+        enabled: false
+      - name: fix
+        enabled: false
+      - name: prioritize
+        enabled: false
+      - name: review
+        runtime: pi
+        model: sonnet
+        subagents:
+          challenger: opus
+          correctness: google-vertex/gemini-3.8-flash
+          docs-currency: google-vertex/gemini-3.8-flash
+          intent-coherence: google-vertex/gemini-3.8-flash
+          risk-assessment: google-vertex/gemini-3.8-flash
+          security: google-vertex/gemini-3.8-flash
+          style-conventions: google-vertex/gemini-3.8-flash
+      - name: retro
+        enabled: false
+      - name: triage
+        enabled: false
+github:
+  # The CLI that runs install must be this same release.
+  fullsend_ref: v0.58.0
+  repos:
+    - name: opendatahub-io/pipelines-components
+      config:
+        inference:
+          wif_provider: projects/950291184545/locations/global/workloadIdentityPools/fullsend-inference/providers/gh-opendatahub-io-pipelines-comp
+        # Written by `fullsend repos install` when it provisions the trace
+        # signing key pair. Keep it in sync with the committed
+        # .fullsend/config.yaml; the private seed lives in the
+        # FULLSEND_TRACE_SIGNING_KEY repository secret, not here.
+        trace_context:
+          installation_id: 56c74d4ada3bf218eb674025adc803a8
+          signing_key:
+            secret: FULLSEND_TRACE_SIGNING_KEY
+          verification_keys:
+            active: oPmSxi4t20QugFnhG6UHHs+q23+SmENVFGoRDf5Hhls=
