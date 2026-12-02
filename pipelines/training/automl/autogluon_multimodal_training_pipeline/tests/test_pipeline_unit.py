@@ -1,9 +1,12 @@
 """Check the GPU, Secret, and artifact bindings in compiled AutoMM specs."""
 
+import subprocess
+import sys
+
 import pytest
 from kfp.compiler import Compiler
 
-from ..pipeline import create_autogluon_multimodal_training_pipeline
+from .. import autogluon_multimodal_training_pipeline, create_autogluon_multimodal_training_pipeline
 
 
 @pytest.mark.parametrize("use_gpu", [True, False])
@@ -19,7 +22,12 @@ def test_compiled_prototype(tmp_path, use_gpu, image_mode):
         "mirror": {"trainer_image": image},
         "prebuilt": {"runtime_image": image},
     }[image_mode]
-    Compiler().compile(create_autogluon_multimodal_training_pipeline(use_gpu=use_gpu, **options), str(output))
+    pipeline = (
+        autogluon_multimodal_training_pipeline
+        if use_gpu and image_mode == "default"
+        else create_autogluon_multimodal_training_pipeline(use_gpu=use_gpu, **options)
+    )
+    Compiler().compile(pipeline, str(output))
     spec, platforms = yaml.safe_load_all(output.read_text())
     root = spec["root"]
     assert root["inputDefinitions"]["parameters"]["image_columns"]["parameterType"] == "LIST"
@@ -49,6 +57,21 @@ def test_compiled_prototype(tmp_path, use_gpu, image_mode):
 
     executors = spec["deploymentSpec"]["executors"]
     loader = executors["exec-multimodal-image-data-loader"]["container"]
+    loader_setup = tmp_path / "loader_setup.py"
+    loader_setup.write_text(
+        loader["command"][-1]
+        + """
+from pathlib import Path
+import component_status
+
+asset_file = Path(__KFP_EMBEDDED_ASSET_FILE)
+assert asset_file == Path(__KFP_EMBEDDED_ASSET_DIR) / "component_status.py"
+assert Path(component_status.__file__) == asset_file
+assert callable(component_status.ComponentStatusTracker)
+""",
+        encoding="utf-8",
+    )
+    subprocess.run([sys.executable, str(loader_setup)], check=True)
     trainer = executors["exec-autogluon-multimodal-models-training"]["container"]
     assert all(part.isascii() for part in trainer["command"])
     publisher = executors["exec-publish-component-stage-map"]["container"]
