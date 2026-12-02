@@ -114,7 +114,7 @@ python pipelines/training/automl/autogluon_multimodal_training_pipeline/pipeline
 ```
 
 The stage-map publisher and loader use Red Hat UBI 9 with Python 3.12. The trainer uses the published Linux x86-64
-PyTorch 2.8.0 image with CUDA 12.8 and installs AutoMM 1.5.0 and TIMM 1.0.3
+PyTorch 2.10.0 image with CUDA 12.8 and installs AutoMM 1.6.3 and TIMM 1.0.3
 at startup. The pods need access to the package index or a cluster-configured
 mirror. The trainer also needs access to the listed pretrained weights or
 a cache. Training requests one NVIDIA GPU by default. Compile with `--cpu`

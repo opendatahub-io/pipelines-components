@@ -51,7 +51,7 @@ jobs:
           - name: components-training-automl-autogluon_multimodal_models_training
             context: components/training/automl/autogluon_multimodal_models_training
             build-context: .
-            # The pinned PyTorch and torchvision CUDA 12.8 wheels are x86-64 only on Linux.
+            # The AutoMM pipeline targets Linux x86-64.
             platforms: linux/amd64
           - name: pipelines-training-automl-autogluon_tabular_training_pipeline
             context: pipelines/training/automl/autogluon_tabular_training_pipeline

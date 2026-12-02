@@ -62,9 +62,13 @@ def test_compiled_prototype(tmp_path, use_gpu, image_mode):
         assert "kfp==2.16.1" in publisher["command"][2]
         assert "boto3" in loader["command"][2]
         assert "autogluon.multimodal" not in loader["command"][2]
-        expected_image = "docker.io/pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime" if image_mode == "default" else image
+        expected_image = (
+            "docker.io/pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime" if image_mode == "default" else image
+        )
         assert trainer["image"] == expected_image
-        assert "autogluon.multimodal==1.5.0" in trainer["command"][2]
+        assert "autogluon.multimodal==1.6.3" in trainer["command"][2]
+        assert "torch==2.10.0" in trainer["command"][2]
+        assert "torchvision==0.25.0" in trainer["command"][2]
         assert {env["name"]: env["value"] for env in trainer["env"]} == {"HOME": "/tmp", "PIP_USER": "1"}
 
     accelerator = trainer["resources"].get("accelerator")

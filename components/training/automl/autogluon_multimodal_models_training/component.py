@@ -8,7 +8,7 @@ from kfp import dsl
 from kfp_components.components.training.automl.shared import classification_curves, leaderboard_utils
 from kfp_components.components.training.automl.shared import component_status as status_module
 
-PYTORCH_RUNTIME_IMAGE = "docker.io/pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
+PYTORCH_RUNTIME_IMAGE = "docker.io/pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime"
 PREDICTOR_NOTEBOOK_TEMPLATE = Path(__file__).with_name("predict_local_image.ipynb")
 EXPERIMENT_NOTEBOOK_TEMPLATE = Path(__file__).with_name("experiment_notebook.ipynb")
 LEADERBOARD_TEMPLATE = "leaderboard_html_template.html"
@@ -26,9 +26,9 @@ copy2(Path(leaderboard_utils.__file__).with_name(LEADERBOARD_TEMPLATE), _runtime
 @dsl.component(
     base_image=PYTORCH_RUNTIME_IMAGE,
     packages_to_install=[
-        "torch==2.8.0",
-        "torchvision==0.23.0",
-        "autogluon.multimodal==1.5.0",
+        "torch==2.10.0",
+        "torchvision==0.25.0",
+        "autogluon.multimodal==1.6.3",
         "timm==1.0.3",
         "kfp==2.16.1",
         "setuptools==80.10.2",

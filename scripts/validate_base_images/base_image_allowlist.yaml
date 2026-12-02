@@ -11,7 +11,7 @@
 # - allowed_images: exact image strings
 # - allowed_image_patterns: list of regex patterns matched against the full image
 allowed_images:
-  - 'docker.io/pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime'
+  - 'docker.io/pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime'
   - 'quay.io/opendatahub/odh-th06-cpu-torch291-py312:odh-3.4'
   - 'quay.io/opendatahub/odh-th-torch-cuda-py312:odh-3.6-ea.1@sha256:9ad2d72ebe892dffd3554eeb81e2a47c9fcf0d97f89ed261d48f4e8bbc367b4b'
   - 'registry.access.redhat.com/ubi9/python-311:latest'

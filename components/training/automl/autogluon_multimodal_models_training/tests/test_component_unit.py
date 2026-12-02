@@ -75,8 +75,8 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     automm.MultiModalPredictor = Predictor
     monkeypatch.setitem(sys.modules, "autogluon", ModuleType("autogluon"))
     monkeypatch.setitem(sys.modules, "autogluon.multimodal", automm)
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.8.0"))
-    monkeypatch.setattr(importlib.metadata, "version", {"autogluon.multimodal": "1.5.0", "timm": "1.0.3"}.__getitem__)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.10.0"))
+    monkeypatch.setattr(importlib.metadata, "version", {"autogluon.multimodal": "1.6.3", "timm": "1.0.3"}.__getitem__)
 
     split_path = tmp_path / "splits.json"
     split_path.write_text(
@@ -251,8 +251,8 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     automm.MultiModalPredictor = Predictor
     monkeypatch.setitem(sys.modules, "autogluon", ModuleType("autogluon"))
     monkeypatch.setitem(sys.modules, "autogluon.multimodal", automm)
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.8.0"))
-    monkeypatch.setattr(importlib.metadata, "version", {"autogluon.multimodal": "1.5.0", "timm": "1.0.3"}.__getitem__)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.10.0"))
+    monkeypatch.setattr(importlib.metadata, "version", {"autogluon.multimodal": "1.6.3", "timm": "1.0.3"}.__getitem__)
 
     split_path = tmp_path / "splits.json"
     split_path.write_text(

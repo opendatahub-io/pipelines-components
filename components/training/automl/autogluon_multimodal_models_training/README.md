@@ -54,8 +54,8 @@ Train curated AutoMM backbones sequentially, rank on selection, and report holdo
 
 ## Use in a pipeline
 
-The trainer uses the published PyTorch 2.8.0 CUDA 12.8 runtime and installs
-AutoMM at startup. Pass the split manifest returned by the image loader and use
+The trainer uses the published PyTorch 2.10.0 CUDA 12.8 runtime and installs
+AutoMM 1.6.3 at startup. Pass the split manifest returned by the image loader and use
 the same run-scoped workspace. Training compares ResNet-18 and MobileNetV3 Small
 sequentially with a 600-second fit budget per candidate. The component freezes the
 ranking on the selection split and reports holdout scores separately.
