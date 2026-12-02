@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 
+MAX_GAP_EXPANSION = 10
+
 
 def _frequency_grid_size(first, last, offset):
     """Estimate resampling rows without allocating a grid, conservatively for calendar offsets."""
@@ -54,22 +56,7 @@ def _resampling_memory_budget() -> int:
     return min(limits) // 4
 
 
-def validate_frequency_expansion(data: pd.DataFrame, freq: str, name: str = "data", max_expansion: int = 1000) -> None:
-    """Bound explicit-frequency resampling without requiring grid or midnight alignment."""
-    offset = pd.tseries.frequencies.to_offset(freq)
-    projected_rows = 0
-    for item_id, series in data.groupby(level="item_id", sort=False):
-        timestamps = pd.DatetimeIndex(series.index.get_level_values("timestamp")).as_unit("ns")
-        if timestamps.hasnans:
-            raise ValueError(f"Series {item_id!r} in {name} has missing timestamps.")
-        expected_rows = _frequency_grid_size(timestamps.min(), timestamps.max(), offset)
-        projected_rows += expected_rows
-        expansion = expected_rows / len(timestamps)
-        if expansion > max_expansion:
-            raise ValueError(
-                f"Frequency {freq!r} would expand series {item_id!r} in {name} by approximately {expansion:.6g}x "
-                f"({expected_rows} rows from {len(timestamps)}), exceeding the {max_expansion}x limit."
-            )
+def _validate_resampling_memory(data, projected_rows, freq, name):
     # Account for the index and numeric columns promoted to float64 for gaps.
     bytes_per_row = max(data.memory_usage(index=True, deep=True).sum() / max(len(data), 1), 16 + 8 * len(data.columns))
     projected_bytes = projected_rows * bytes_per_row
@@ -82,7 +69,40 @@ def validate_frequency_expansion(data: pd.DataFrame, freq: str, name: str = "dat
         )
 
 
-def infer_frequency_from_gaps(data: pd.DataFrame, max_expansion: int = 10) -> str:
+def _timestamps_by_item(data):
+    timestamps = pd.DatetimeIndex(data.index.get_level_values("timestamp")).as_unit("ns")
+    series = pd.Series(timestamps, index=data.index.get_level_values("item_id"))
+    return series.groupby(level=0, sort=False, observed=True)
+
+
+def _matches_grid(timestamps, offset):
+    first = timestamps[0]
+    if isinstance(offset, pd.offsets.Tick):
+        # AutoGluon uses pandas' default origin (the first day's midnight).
+        return (timestamps.asi8 % offset.nanos == first.normalize().value % offset.nanos).all()
+    return timestamps.isin(pd.date_range(first, timestamps[-1], freq=offset)).all()
+
+
+def validate_frequency_expansion(data: pd.DataFrame, freq: str, name: str = "data", max_expansion: int = 1000) -> None:
+    """Bound resampling without requiring grid or midnight alignment."""
+    offset = pd.tseries.frequencies.to_offset(freq)
+    extents = _timestamps_by_item(data).agg(["min", "max", "size", "count"])
+    projected_rows = 0
+    for item_id, first, last, size, count in extents.itertuples():
+        if size != count:
+            raise ValueError(f"Series {item_id!r} in {name} has missing timestamps.")
+        expected_rows = _frequency_grid_size(first, last, offset)
+        projected_rows += expected_rows
+        expansion = expected_rows / size
+        if expansion > max_expansion:
+            raise ValueError(
+                f"Frequency {freq!r} would expand series {item_id!r} in {name} by approximately {expansion:.6g}x "
+                f"({expected_rows} rows from {size}), exceeding the {max_expansion}x limit."
+            )
+    _validate_resampling_memory(data, projected_rows, freq, name)
+
+
+def infer_frequency_from_gaps(data: pd.DataFrame, max_expansion: int = MAX_GAP_EXPANSION) -> str:
     """Infer a shared observation grid without moving or aggregating timestamps.
 
     Each series with at least three observations must support the same step with
@@ -108,8 +128,8 @@ def infer_frequency_from_gaps(data: pd.DataFrame, max_expansion: int = 10) -> st
 
     indexes = []
     candidates = set()
-    for _, series in data.groupby(level="item_id", sort=False):
-        timestamps = pd.DatetimeIndex(series.index.get_level_values("timestamp")).as_unit("ns").sort_values()
+    for _, series in _timestamps_by_item(data):
+        timestamps = pd.DatetimeIndex(series).sort_values()
         if timestamps.tz is not None:
             raise ValueError("AutoGluon requires timezone-naive timestamps.")
         if timestamps.hasnans or timestamps.has_duplicates:
@@ -137,9 +157,6 @@ def infer_frequency_from_gaps(data: pd.DataFrame, max_expansion: int = 10) -> st
         first, last = timestamps[0], timestamps[-1]
         if isinstance(offset, pd.offsets.Tick):
             expected_rows = (int(last.value) - int(first.value)) // offset.nanos + 1
-            # AutoGluon's resampling anchors fixed offsets at the start of the day.
-            if (first.value - first.normalize().value) % offset.nanos:
-                raise ValueError(error)
             # Missing weekends cannot distinguish a daily from a business-day grid.
             if offset == pd.offsets.Day() and (timestamps.dayofweek < 5).all() and last - first >= pd.Timedelta(days=7):
                 raise ValueError(error)
@@ -149,19 +166,17 @@ def infer_frequency_from_gaps(data: pd.DataFrame, max_expansion: int = 10) -> st
             raise ValueError(
                 f"Automatic frequency {freq!r} would expand a series by more than {max_expansion}x. {error}"
             )
-        grid = pd.date_range(first, last, freq=offset)
-        if not timestamps.isin(grid).all():
+        if not _matches_grid(timestamps, offset):
             raise ValueError(error)
     return freq
 
 
-def validate_frequency_grid(data: pd.DataFrame, freq: str, name: str = "data", max_expansion: int = 10) -> None:
-    """Validate automatic resampling of timezone-naive data; explicit frequencies bypass this check."""
+def validate_frequency_grid(
+    data: pd.DataFrame, freq: str, name: str = "data", max_expansion: int = MAX_GAP_EXPANSION
+) -> None:
+    """Bound resampling on an inferred gap grid without moving or aggregating observations."""
     error = f"{name} has timestamps incompatible with automatic frequency {freq!r}. Set freq explicitly."
-    indexes = [
-        pd.DatetimeIndex(series.index.get_level_values("timestamp")).as_unit("ns").sort_values()
-        for _, series in data.groupby(level="item_id", sort=False)
-    ]
+    indexes = [pd.DatetimeIndex(series).sort_values() for _, series in _timestamps_by_item(data)]
     if any(timestamps.tz is not None for timestamps in indexes):
         raise ValueError(f"{name}: AutoGluon requires timezone-naive timestamps.")
     offset = pd.tseries.frequencies.to_offset(freq)
@@ -179,20 +194,19 @@ def validate_frequency_grid(data: pd.DataFrame, freq: str, name: str = "data", m
         for timestamps in indexes
     ):
         return
+    projected_rows = 0
     for timestamps in indexes:
         if timestamps.hasnans or timestamps.has_duplicates:
             raise ValueError(error)
         first, last = timestamps[0], timestamps[-1]
-        limit = max_expansion * len(timestamps)
-        if isinstance(offset, pd.offsets.Tick):
-            if (first.value - first.normalize().value) % offset.nanos:
-                raise ValueError(error)
-        else:
-            if offset.rollforward(first.normalize()) != first:
-                raise ValueError(error)
-        if _frequency_grid_size(first, last, offset) > limit:
+        if not isinstance(offset, pd.offsets.Tick) and offset.rollforward(first.normalize()) != first:
+            raise ValueError(error)
+        expected_rows = _frequency_grid_size(first, last, offset)
+        projected_rows += expected_rows
+        if expected_rows > max_expansion * len(timestamps):
             raise ValueError(
                 f"Automatic frequency {freq!r} would expand a series by more than {max_expansion}x in {name}."
             )
-        if not timestamps.isin(pd.date_range(first, last, freq=offset)).all():
+        if not _matches_grid(timestamps, offset):
             raise ValueError(error)
+    _validate_resampling_memory(data, projected_rows, freq, name)

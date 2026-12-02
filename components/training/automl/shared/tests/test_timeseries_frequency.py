@@ -91,6 +91,18 @@ def test_aggregate_expansion_memory_budget(monkeypatch):
         validate_frequency_expansion(data, "h")
 
 
+def test_gap_grid_checks_total_memory_budget(monkeypatch):
+    """Every item can fit the inferred grid while the combined panel exceeds the budget."""
+    from .. import timeseries_frequency
+
+    dates = pd.date_range("2020-01-01", periods=20, freq="h").delete([3, 6])
+    data = panel(dates, dates, dates)
+    bytes_per_row = max(data.memory_usage(index=True, deep=True).sum() / len(data), 24)
+    monkeypatch.setattr(timeseries_frequency, "_resampling_memory_budget", lambda: 60 * bytes_per_row - 1)
+    with pytest.raises(ValueError, match="Frequency 'h'.*60 rows.*resampling budget"):
+        validate_frequency_grid(data, "h", name="selection data")
+
+
 @pytest.mark.parametrize("cgroup_limit", [str(64 * 2**30), str(128 * 2**30), "max"])
 def test_memory_budget_uses_task_limit(monkeypatch, cgroup_limit):
     """Use the tighter cgroup/host limit with room for copies and training."""

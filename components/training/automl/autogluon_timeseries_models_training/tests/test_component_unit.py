@@ -232,11 +232,20 @@ class TestTimeseriesModelsTrainingUnitTests:
     @mock.patch("pandas.read_parquet")
     @mock.patch("autogluon.timeseries.TimeSeriesDataFrame")
     @mock.patch("autogluon.timeseries.TimeSeriesPredictor")
+    @mock.patch(
+        "kfp_components.components.training.automl.shared.timeseries_frequency.infer_frequency_from_gaps",
+        return_value="D",
+    )
     def test_incompatible_test_grid_fails_before_fitting(
-        self, predictor, ts_frame, read_parquet, mock_frequency_grid, frequency_component_kwargs
+        self, infer_gaps, predictor, ts_frame, read_parquet, mock_frequency_grid, frequency_component_kwargs
     ):
-        """Reject incompatible evaluation timestamps before selection or refit training."""
+        """Reject incompatible evaluation timestamps when cadence is guessed from gaps."""
+        train_ts, test_ts, keys = _mock_ts_df(), _mock_ts_df(), _mock_ts_df()
+        train_ts.infer_frequency.side_effect = ValueError("Irregular timestamps")
+        test_ts.infer_frequency.return_value = "h"
+        ts_frame.from_data_frame.side_effect = [train_ts, test_ts, keys]
         ts_frame.return_value = _mock_ts_df()
+        ts_frame.return_value.infer_frequency.side_effect = ValueError("Irregular timestamps")
         mock_frequency_grid.side_effect = [None, ValueError("test data has incompatible timestamps")]
         with pytest.raises(ValueError, match="test data has incompatible"):
             autogluon_timeseries_models_training.python_func(**frequency_component_kwargs)
@@ -250,7 +259,7 @@ class TestTimeseriesModelsTrainingUnitTests:
     def test_explicit_frequency_expansion_fails_before_fitting(
         self, predictor, ts_frame, read_parquet, mock_frequency_expansion, frequency_component_kwargs, split
     ):
-        """Check all splits before explicit frequencies can trigger excessive resampling."""
+        """Check the gaps in all splits before fitting any model with an explicit frequency."""
 
         def validate(data, freq, name):
             if name == split:
@@ -265,15 +274,23 @@ class TestTimeseriesModelsTrainingUnitTests:
     @mock.patch("autogluon.timeseries.TimeSeriesDataFrame")
     @mock.patch("autogluon.timeseries.TimeSeriesPredictor")
     @pytest.mark.parametrize("freq", ["D", ""])
+    @pytest.mark.parametrize("test_cadence", ["IRREG", "h"])
     @pytest.mark.parametrize("periods", [1, 24, 25])
     def test_holdout_periods_are_checked_after_conversion(
-        self, predictor, ts_frame, read_parquet, frequency_component_kwargs, freq, periods
+        self,
+        predictor,
+        ts_frame,
+        read_parquet,
+        mock_frequency_grid,
+        frequency_component_kwargs,
+        freq,
+        test_cadence,
+        periods,
     ):
         """Reject an item shortened by aggregation before fitting any model."""
-        train_ts, test_ts, converted = mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
-        ts_frame.from_data_frame.side_effect = [train_ts, test_ts]
-        ts_frame.return_value.infer_frequency.return_value = "D"
-        test_ts.infer_frequency.return_value = "IRREG"
+        train_ts, test_ts, converted = _mock_ts_df(), _mock_ts_df(), _mock_ts_df()
+        ts_frame.from_data_frame.side_effect = [train_ts, test_ts, _mock_ts_df()]
+        test_ts.infer_frequency.return_value = test_cadence
         test_ts.convert_frequency.return_value = converted
         converted.num_timesteps_per_item.return_value = {"long": 100, "short": periods}
         predictor.side_effect = RuntimeError("reached predictor construction")
@@ -289,6 +306,7 @@ class TestTimeseriesModelsTrainingUnitTests:
                     **frequency_component_kwargs, freq=freq, prediction_length=24
                 )
         test_ts.convert_frequency.assert_called_once_with("D")
+        mock_frequency_grid.assert_not_called()
 
     @mock.patch("pandas.read_parquet")
     @mock.patch("autogluon.timeseries.TimeSeriesDataFrame")
@@ -309,7 +327,7 @@ class TestTimeseriesModelsTrainingUnitTests:
         original_index = test_ts.index.copy()
         test_ts.infer_frequency.return_value = pd.infer_freq(dates)
         test_ts.num_timesteps_per_item.return_value = {"a": len(dates)}
-        ts_frame.from_data_frame.side_effect = [_mock_ts_df(), test_ts]
+        ts_frame.from_data_frame.side_effect = [_mock_ts_df(), test_ts, _mock_ts_df()]
         predictor.side_effect = RuntimeError("reached predictor construction")
 
         with pytest.raises(RuntimeError, match="reached predictor construction"):
@@ -326,11 +344,26 @@ class TestTimeseriesModelsTrainingUnitTests:
         "kfp_components.components.training.automl.shared.timeseries_frequency.infer_frequency_from_gaps",
         return_value="15min",
     )
+    @mock.patch(
+        "kfp_components.components.training.automl.shared.back_testing.build_back_testing_json",
+        return_value={},
+    )
     @pytest.mark.parametrize(
-        ("freq", "inferred_freq"), [("", "h"), ("   ", "h"), ("", None), ("D", None), (" h ", None), ("2h", None)]
+        ("freq", "inferred_freq", "full_freq"),
+        [
+            ("", "h", "h"),
+            ("   ", "h", "h"),
+            ("", None, None),
+            ("", "h", None),
+            ("", "h", "2h"),
+            ("D", None, "D"),
+            (" h ", None, "D"),
+            ("2h", None, "D"),
+        ],
     )
     def test_basic_flow_returns_expected_outputs(
         self,
+        mock_backtest,
         mock_gap_inference,
         mock_predictor_cls,
         mock_ts_df_cls,
@@ -341,6 +374,7 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_frequency_expansion,
         freq,
         inferred_freq,
+        full_freq,
         caplog,
     ):
         """Happy path returns top models, config, and predictor path with full refit."""
@@ -361,28 +395,41 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
 
-        extra_ts = _mock_ts_df()
-        full_train_ts = _mock_ts_df()
-        refit_train_ts = _mock_ts_df()
-        # from_data_frame is called for: train, test, and once per model for build_predict_sample_artifact
-        train_ts, test_ts = _mock_ts_df(), _mock_ts_df()
-        mock_ts_df_cls.from_data_frame.side_effect = [train_ts, test_ts]
-        if inferred_freq is None:
+        extra_ts, extra_keys, full_keys = _mock_ts_df(), _mock_ts_df(), _mock_ts_df()
+        full_train_ts, resampled_train_ts = _mock_ts_df(), _mock_ts_df()
+        full_train_ts.convert_frequency.return_value = resampled_train_ts
+        train_ts, test_ts, reloaded_test_ts = _mock_ts_df(), _mock_ts_df(), _mock_ts_df()
+        selection_has_gaps = not freq.strip() and inferred_freq is None
+        reads_extra_keys = bool(freq.strip()) or selection_has_gaps
+        expected_freq = freq.strip() or inferred_freq or "15min"
+        expected_refit_freq = freq.strip() or full_freq or "15min"
+        reads_test_again = expected_refit_freq != expected_freq
+        frames = [train_ts, test_ts]
+        if reads_extra_keys:
+            frames.append(extra_keys)
+        if reads_test_again:
+            frames.append(reloaded_test_ts)
+        mock_ts_df_cls.from_data_frame.side_effect = frames
+        train_ts.infer_frequency.return_value = inferred_freq or "D"
+        if selection_has_gaps:
+            train_ts.infer_frequency.side_effect = ValueError("Irregular selection")
+            full_keys.infer_frequency.side_effect = ValueError("Irregular timestamps")
+        if full_freq is None:
             full_train_ts.infer_frequency.side_effect = ValueError("Irregular timestamps")
         else:
-            full_train_ts.infer_frequency.return_value = inferred_freq
+            full_train_ts.infer_frequency.return_value = full_freq
         mock_ts_df_cls.from_path.return_value = extra_ts
-        mock_ts_df_cls.side_effect = [full_train_ts, refit_train_ts]
+        mock_ts_df_cls.side_effect = [full_keys, full_train_ts] if reads_extra_keys else [full_train_ts]
         mock_concat.return_value = mock.MagicMock()
 
         def selection_fit(**kwargs):
-            assert mock_ts_df_cls.from_path.call_count == 1
-            assert mock_ts_df_cls.call_count == 1
+            mock_ts_df_cls.from_path.assert_not_called()
+            assert mock_ts_df_cls.call_count == int(reads_extra_keys)
 
         mock_predictor.fit.side_effect = selection_fit
 
         train_df, test_df = mock.MagicMock(), mock.MagicMock()
-        mock_read_parquet.side_effect = [train_df, test_df]
+        mock_read_parquet.side_effect = [train_df, test_df, mock.MagicMock()]
 
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
@@ -413,14 +460,13 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_read_parquet.assert_any_call("/tmp/test.parquet")
         mock_ts_df_cls.from_data_frame.assert_any_call(train_df, id_column="item_id", timestamp_column="timestamp")
         mock_ts_df_cls.from_data_frame.assert_any_call(test_df, id_column="item_id", timestamp_column="timestamp")
-        assert mock_ts_df_cls.from_path.call_args_list == 2 * [
-            mock.call(
-                path=extra_train_path,
-                id_column="item_id",
-                timestamp_column="timestamp",
-            )
-        ]
-        assert mock_concat.call_count == 2
+        mock_ts_df_cls.from_path.assert_called_once_with(
+            path=extra_train_path, id_column="item_id", timestamp_column="timestamp"
+        )
+        assert mock_concat.call_count == 1 + int(reads_extra_keys)
+        if reads_extra_keys:
+            mock_read_parquet.assert_any_call(extra_train_path, columns=["item_id", "timestamp"])
+        assert mock_read_parquet.call_count == 2 + int(reads_extra_keys) + int(reads_test_again)
         concat_frames = mock_concat.call_args[0][0]
         assert len(concat_frames) == 2
         assert concat_frames[1] is extra_ts
@@ -429,40 +475,42 @@ class TestTimeseriesModelsTrainingUnitTests:
         assert result.eval_metric == "mean_absolute_scaled_error"
         assert result.predictor_path == "/tmp/workspace/timeseries_predictor"
         assert result.model_config["prediction_length"] == 24
-        expected_freq = freq.strip() or inferred_freq or "15min"
-        assert all(call.kwargs["freq"] == expected_freq for call in mock_predictor_cls.call_args_list)
-        train_ts.infer_frequency.assert_not_called()
-        if expected_freq == "D":
-            test_ts.convert_frequency.assert_not_called()
-        else:
+        assert [call.kwargs["freq"] for call in mock_predictor_cls.call_args_list] == [
+            expected_freq,
+            expected_refit_freq,
+            expected_refit_freq,
+        ]
+        if expected_freq != "D":
             test_ts.convert_frequency.assert_called_once_with(expected_freq)
-        assert result.model_config["freq"] == expected_freq
+        else:
+            test_ts.convert_frequency.assert_not_called()
+        if reads_test_again and expected_refit_freq != "D":
+            reloaded_test_ts.convert_frequency.assert_called_once_with(expected_refit_freq)
+        else:
+            reloaded_test_ts.convert_frequency.assert_not_called()
+        assert result.model_config["freq"] == expected_refit_freq
         expected_source = "explicit" if freq.strip() else ("inferred" if inferred_freq else "gaps")
-        assert result.model_config["frequency_source"] == expected_source
+        expected_refit_source = "explicit" if freq.strip() else ("inferred" if full_freq else "gaps")
+        assert result.model_config["frequency_source"] == expected_refit_source
         status = json.loads((Path(_DEFAULT_COMPONENT_STATUS.path) / "component_status.json").read_text())
         selection = next(stage for stage in status["stages"] if stage["id"] == "model_selection")
         assert selection["metrics"]["freq"] == expected_freq
         assert selection["metrics"]["frequency_source"] == expected_source
-        if freq.strip():
-            full_train_ts.infer_frequency.assert_not_called()
-            mock_frequency_grid.assert_not_called()
-            assert mock_frequency_expansion.call_args_list == [
-                mock.call(full_train_ts, expected_freq, name="full training data"),
-                mock.call(train_ts, expected_freq, name="selection training data"),
-                mock.call(test_ts, expected_freq, name="test data"),
-            ]
+        resamples_full = expected_refit_source == "gaps" or (freq.strip() and full_freq != expected_refit_freq)
+        if resamples_full:
+            full_train_ts.convert_frequency.assert_called_once_with(expected_refit_freq)
+            expansion_kwargs = {"max_expansion": 10} if expected_refit_source == "gaps" else {}
+            mock_frequency_expansion.assert_any_call(
+                full_train_ts, expected_refit_freq, name="full training data", **expansion_kwargs
+            )
         else:
-            mock_frequency_expansion.assert_not_called()
-            full_train_ts.infer_frequency.assert_called_once_with(num_items=None, raise_if_irregular=True)
-            assert mock_frequency_grid.call_args_list == [
-                mock.call(train_ts, expected_freq, name="selection training data"),
-                mock.call(test_ts, expected_freq, name="test data"),
-            ]
-        if not freq.strip() and inferred_freq is None:
-            mock_gap_inference.assert_called_once_with(full_train_ts)
+            full_train_ts.convert_frequency.assert_not_called()
+        if expected_refit_source == "gaps":
+            mock_gap_inference.assert_called_once_with(full_keys if reads_extra_keys else full_train_ts)
             assert "inferred freq='15min' from timestamp gaps" in caplog.text
         else:
             mock_gap_inference.assert_not_called()
+            mock_frequency_grid.assert_not_called()
         assert result.model_config["presets"] == "speed"
         assert result.model_config["time_limit"] == 600
         assert mock_predictor.fit.call_args.kwargs["presets"] == "medium_quality"
@@ -474,9 +522,16 @@ class TestTimeseriesModelsTrainingUnitTests:
         assert result.model_config["known_covariates_names"] == []
         assert result.model_config["num_models_trained"] == 3
         assert mock_refit_predictor.fit.call_count == 2
-        assert all(call.kwargs["train_data"] is refit_train_ts for call in mock_refit_predictor.fit.call_args_list)
+        expected_refit_train = resampled_train_ts if resamples_full else full_train_ts
+        assert all(
+            call.kwargs["train_data"] is expected_refit_train for call in mock_refit_predictor.fit.call_args_list
+        )
+        assert len(mock_backtest.call_args_list) == 2
+        assert all(call.kwargs["train_data"] is expected_refit_train for call in mock_backtest.call_args_list)
         assert all(call.kwargs["time_limit"] == 300 for call in mock_refit_predictor.fit.call_args_list)
         assert [call.kwargs["model"] for call in mock_refit_predictor.evaluate.call_args_list] == ["DeepAR", "TFT"]
+        evaluated_test = reloaded_test_ts if reads_test_again else test_ts
+        assert all(call.args[0] is evaluated_test for call in mock_refit_predictor.evaluate.call_args_list)
         # Verify full refit happened
         assert "model_names" in models_artifact.metadata
         assert "context" in models_artifact.metadata
@@ -731,10 +786,10 @@ class TestTimeseriesModelsTrainingUnitTests:
         # Check that first predictor call (selection) has known_covariates
         assert mock_predictor_cls.call_args_list[0][1]["known_covariates_names"] == covariates
         assert result.model_config["known_covariates_names"] == covariates
-        assert mock_ts_df_cls.from_path.call_args_list == 2 * [
-            mock.call(path=extra_train_path, id_column="item_id", timestamp_column="timestamp")
-        ]
-        assert mock_concat.call_count == 2
+        mock_ts_df_cls.from_path.assert_called_once_with(
+            path=extra_train_path, id_column="item_id", timestamp_column="timestamp"
+        )
+        mock_concat.assert_called_once()
 
     @mock.patch("pandas.read_parquet")
     @mock.patch("autogluon.timeseries.TimeSeriesDataFrame")
