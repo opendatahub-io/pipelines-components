@@ -7,7 +7,7 @@ from kfp_components.components.training.automl.shared.user_test_data import (
     validate_s3_env_credentials,
 )
 
-LOADER_BASE_IMAGE = "registry.access.redhat.com/ubi9/python-312:9.8"
+LOADER_BASE_IMAGE = "registry.access.redhat.com/ubi9/python-312:latest"
 
 
 @dsl.component(

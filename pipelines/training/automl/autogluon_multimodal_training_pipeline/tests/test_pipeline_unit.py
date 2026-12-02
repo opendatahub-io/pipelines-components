@@ -57,7 +57,7 @@ def test_compiled_prototype(tmp_path, use_gpu, image_mode):
         assert loader["image"] == trainer["image"] == publisher["image"] == image
         assert all("pip install" not in container["command"][2] for container in (loader, trainer, publisher))
     else:
-        assert loader["image"] == "registry.access.redhat.com/ubi9/python-312:9.8"
+        assert loader["image"] == "registry.access.redhat.com/ubi9/python-312:latest"
         assert publisher["image"] == loader["image"]
         assert "kfp==2.16.1" in publisher["command"][2]
         assert "boto3" in loader["command"][2]
