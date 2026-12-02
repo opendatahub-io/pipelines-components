@@ -282,17 +282,6 @@ google-resumable-media==2.11.0 \
 googleapis-common-protos==1.76.0 \
     --hash=sha256:8f245eba71cf7e7653084146cd1108cb6441313eec1be3c7b7a4ed4bce21dfdc
     # via google-api-core
-grpcio==1.85.3 \
-    --hash=sha256:0e332d38c7c5b7767dfe3e96f2cc61de70c0d8ba9c7c840958939e20c0eeb2fa \
-    --hash=sha256:84b84fcc13ace335d5d0ee238eb7de4344438c15f940e0dd3b781f0c2d9fdbc6 \
-    --hash=sha256:908df340871a1f0d5a17d66b32c04165cd75dacb8a5971ae3514ed935e02aa06 \
-    --hash=sha256:9310fac9c0ba1d43975db1b98dbd1c100b35533d56089368129bf80cc7180b7e \
-    --hash=sha256:e246d473b31c4af9d9bb079e43f78721f80a06a4b1af1de2794c5751bab6048d \
-    --hash=sha256:ea5bdb8998ce2521e1217138e28612b68569d004e5be12d9bd0f6df6dd7ef1a4 \
-    --hash=sha256:edb77cad8e3113a71cf481745cbbfffbc3d73e3aea58f3a9df172527a98089b3
-    # via
-    #   milvus-lite
-    #   pymilvus
 h11==0.16.0 \
     --hash=sha256:489220b745b8df873b4c784bdfa2054d9241217d705fd93a180aa1b76d2c01ac
     # via
@@ -1279,3 +1268,14 @@ zstandard==0.25.0 \
 # torchvision
 # triton
 # onnxruntime
+# grpcio
+
+# Platform-specific wheels pinned in requirements.in.
+grpcio @ https://packages.redhat.com/api/pulp-content/public-rhai/cpu-torch2.15-el9.8-test/grpcio-1.85.3-2-cp312-cp312-linux_aarch64.whl ; sys_platform == "linux" and platform_machine == "aarch64" \
+    --hash=sha256:9310fac9c0ba1d43975db1b98dbd1c100b35533d56089368129bf80cc7180b7e
+grpcio @ https://packages.redhat.com/api/pulp-content/public-rhai/cpu-torch2.15-el9.8-test/grpcio-1.85.3-1-cp312-cp312-linux_ppc64le.whl ; sys_platform == "linux" and platform_machine == "ppc64le" \
+    --hash=sha256:84b84fcc13ace335d5d0ee238eb7de4344438c15f940e0dd3b781f0c2d9fdbc6
+grpcio @ https://packages.redhat.com/api/pulp-content/public-rhai/cpu-torch2.15-el9.8-test/grpcio-1.85.3-2-cp312-cp312-linux_s390x.whl ; sys_platform == "linux" and platform_machine == "s390x" \
+    --hash=sha256:908df340871a1f0d5a17d66b32c04165cd75dacb8a5971ae3514ed935e02aa06
+grpcio @ https://packages.redhat.com/api/pulp-content/public-rhai/cpu-torch2.15-el9.8-test/grpcio-1.85.3-2-cp312-cp312-linux_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64" \
+    --hash=sha256:edb77cad8e3113a71cf481745cbbfffbc3d73e3aea58f3a9df172527a98089b3

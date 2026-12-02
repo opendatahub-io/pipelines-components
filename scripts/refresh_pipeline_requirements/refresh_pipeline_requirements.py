@@ -47,6 +47,12 @@ _CONTAINER_RUNTIME_ENV = "CONTAINER_RUNTIME"
 _INDEX_URL_RE = re.compile(r"^--index-url\s+(\S+)", re.MULTILINE)
 _GPU_LOCK_PACKAGES_RE = re.compile(r"^# gpu-lock-packages:\s*(.+)$", re.MULTILINE)
 _PKG_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
+_HASHED_WHEEL_PIN_RE = re.compile(
+    r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)[ \t]+@[ \t]+https://\S+\.whl[ \t]+;"
+    r"[^\n\\]+\\\n[ \t]+--hash=sha256:[0-9a-f]{64}$",
+    re.MULTILINE,
+)
+_WHEEL_PINS_HEADING = "# Platform-specific wheels pinned in requirements.in."
 _REQUIREMENTS_IN = "requirements.in"
 _REQUIREMENTS_TXT = "requirements.txt"
 
@@ -182,6 +188,14 @@ def verify_pipeline_lockfile(pipeline_dir: Path, *, arch_check: str = "error") -
         raise RefreshRequirementsError(f"{requirements_in} must declare --index-url for lockfile verification")
     if not requirements_txt.is_file():
         raise RefreshRequirementsError(f"Missing {_REQUIREMENTS_TXT}: {requirements_txt}")
+
+    wheel_pins = {pin[0] for pin in _HASHED_WHEEL_PIN_RE.finditer(requirements_in.read_text(encoding="utf-8"))}
+    if wheel_pins:
+        locked_wheels = {pin[0] for pin in _HASHED_WHEEL_PIN_RE.finditer(requirements_txt.read_text(encoding="utf-8"))}
+        missing_wheels = wheel_pins - locked_wheels
+        if missing_wheels:
+            requirement = min(missing_wheels).splitlines()[0].removesuffix("\\").rstrip()
+            raise RefreshRequirementsError(f"{requirements_txt}: missing pinned wheel {requirement}")
 
     print(f"Verifying {requirements_txt}")
     print(f"  index-url: {sanitize_index_url_for_log(index_url)}")
@@ -375,6 +389,9 @@ def compile_pipeline_requirements(
     runtime = resolve_container_runtime(container_runtime)
     requirements_content = requirements_in.read_text(encoding="utf-8")
     gpu_lock_packages = read_gpu_lock_packages(requirements_in)
+    # uv resolves only the target's wheel. Preserve the pins for every platform.
+    wheel_pins = list(_HASHED_WHEEL_PIN_RE.finditer(requirements_content))
+    wheel_packages = sorted({_canonicalize_name(pin["name"]) for pin in wheel_pins})
     command = build_container_command(
         runtime=runtime,
         container_image=container_image,
@@ -385,8 +402,10 @@ def compile_pipeline_requirements(
         python_platform=(
             "x86_64-unknown-linux-gnu" if "linux_x86_64.whl" in requirements_content or gpu_lock_packages else None
         ),
-        upgrade_packages=re.findall(r"^([A-Za-z0-9][A-Za-z0-9._-]*) @ https://", requirements_content, re.MULTILINE),
-        omitted_packages=gpu_lock_packages,
+        upgrade_packages=list(
+            dict.fromkeys(re.findall(r"^([A-Za-z0-9][A-Za-z0-9._-]*) @ https://", requirements_content, re.MULTILINE))
+        ),
+        omitted_packages=[*gpu_lock_packages, *wheel_packages],
     )
 
     # Strip hashes only once the runtime resolved; keep the original content so
@@ -412,10 +431,20 @@ def compile_pipeline_requirements(
             requirements_txt.write_text(original_lockfile, encoding="utf-8")
         raise
 
-    if not dry_run:
-        apply_environment_markers(requirements_in, pipeline_dir / _REQUIREMENTS_TXT)
-        if verify:
-            verify_pipeline_lockfile(pipeline_dir, arch_check=arch_check)
+    wheel_requirements = ""
+    if wheel_pins:
+        wheel_requirements = "\n" + _WHEEL_PINS_HEADING + "\n" + "\n".join(pin[0] for pin in wheel_pins) + "\n"
+    if dry_run:
+        if wheel_requirements and verbose:
+            print(wheel_requirements, end="")
+        return
+
+    apply_environment_markers(requirements_in, requirements_txt)
+    if wheel_requirements:
+        with requirements_txt.open("a", encoding="utf-8") as lockfile:
+            lockfile.write(wheel_requirements)
+    if verify:
+        verify_pipeline_lockfile(pipeline_dir, arch_check=arch_check)
 
 
 def refresh_pipeline_requirements(
