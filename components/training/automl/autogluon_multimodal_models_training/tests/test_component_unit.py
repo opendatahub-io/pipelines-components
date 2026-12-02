@@ -4,6 +4,7 @@ import importlib.metadata
 import json
 import sys
 from pathlib import Path
+from time import time
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -18,7 +19,7 @@ CHECKPOINT_LICENSES = {
 }
 
 
-@pytest.mark.parametrize(("fail_mobilenet", "fail_holdout"), [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize(("fail_mobilenet", "fail_holdout"), [(False, ""), (True, ""), (False, "all"), (False, "top")])
 def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     tmp_path, monkeypatch, fail_mobilenet, fail_holdout
 ):
@@ -68,7 +69,9 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
             split = Path(data["image"].iloc[0]).stem.rsplit("-", 1)[0]
             assert split in {"selection", "holdout"}
             calls.append((split, self.backbone))
-            if fail_holdout and split == "holdout":
+            if split == "holdout" and (
+                fail_holdout == "all" or (fail_holdout == "top" and self.backbone.startswith("mobile"))
+            ):
                 raise RuntimeError("Private inference path")
             correct = (split == "selection") == self.backbone.startswith("mobile")
             return ["bag", "shoe"] if correct else ["bag", "bag"]
@@ -107,7 +110,7 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     experiment = dsl.Artifact(uri=str(tmp_path / "experiment-notebook"))
     run_training = autogluon_multimodal_models_training.python_func
     arguments = (str(split_path), model, leaderboard, component_status, experiment)
-    if fail_holdout:
+    if fail_holdout == "all":
         with pytest.raises(RuntimeError, match="No AutoMM backbone completed holdout evaluation"):
             run_training(*arguments, use_gpu=False)
         status = json.loads((Path(component_status.path) / "component_status.json").read_text())
@@ -119,6 +122,16 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     result = run_training(
         *arguments, use_gpu=False, eval_metric=ranking_metric, positive_class=positive_class, run_id="source-run-id"
     )
+    html = Path(leaderboard.path).read_text()
+    assert "Model performance summary" not in html
+    assert "No tuning measurements were recorded." in html
+    assert "Holdout scores use 2 unseen images" in html
+    assert "Best model:" not in html
+    if fail_holdout == "top":
+        assert result == f"{model.uri}/mobilenetv3_small_100"
+        assert "Top on selection: <b>MobileNetV3 Small</b> · Holdout unavailable" in html
+        assert "<td>Holdout unavailable</td>" in html
+        return
 
     mobile, efficientnet, swin = (checkpoint.partition(".")[0] for checkpoint in CHECKPOINT_LICENSES)
     winner = efficientnet if fail_mobilenet else mobile
@@ -171,10 +184,13 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     assert curves["roc_curve"]["auc"] == 1.0
     assert curves["precision_recall_curve"]["average_precision"] == 1.0
 
-    html = Path(leaderboard.path).read_text()
     assert "AutoML Multimodal Leaderboard" in html
     assert f"by <b>selection {'macro F1' if fail_mobilenet else 'accuracy'}</b>" in html
-    assert "<th>Holdout accuracy</th>" in html
+    ranking_label = "macro F1" if fail_mobilenet else "accuracy"
+    assert f"<th>Selection {ranking_label} ↑</th><th>Holdout {ranking_label}</th>" in html
+    assert "<th>Checkpoint</th>" not in html
+    assert "<dt>Checkpoint</dt>" in html
+    assert "<dt>Weight license</dt><dd>MIT</dd>" in html
     assert '<tr class="rank-1"><td>1</td>' in html
     assert html.count('class="rank-1"') == 1
     assert leaderboard.metadata["display_name"] == "automl_leaderboard"
@@ -197,7 +213,8 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     assert first["checkpoint_license"] == "Apache-2.0"
     if fail_mobilenet:
         assert rows[-1] == {"model": mobile, "status": "failed", "failure_type": "RuntimeError"}
-        assert f"<tr><td></td><td>{mobile}</td>" in html
+        assert "<tr><td></td><td>MobileNetV3 Small</td>" in html
+        assert "Training failed" in html
         assert 'data-uri=""' not in html
     else:
         assert second["rank"] == 2
@@ -234,16 +251,39 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     """Train on numeric targets and publish regression scores, metadata, and a reusable notebook."""
     pytest.importorskip("pandas")
     pytest.importorskip("sklearn.metrics")
+    pytest.importorskip("tensorboard")
+    pytest.importorskip("matplotlib")
+    from matplotlib.axes import Axes
+    from tensorboard.compat.proto.event_pb2 import Event
+    from tensorboard.compat.proto.summary_pb2 import Summary
+    from tensorboard.summary.writer.event_file_writer import EventFileWriter
+
+    plotted = []
+    plot = Axes.plot
+
+    def record_plot(axis, positions, values, **kwargs):
+        plotted.append((list(positions), list(values)))
+        return plot(axis, positions, values, **kwargs)
+
+    monkeypatch.setattr(Axes, "plot", record_plot)
 
     class Predictor:
         def __init__(self, **settings):
             assert settings["problem_type"] == "regression"
             assert settings["eval_metric"] == "root_mean_squared_error"
+            self.fit_path = settings.get("path")
 
         def fit(self, *, train_data, tuning_data, hyperparameters, **kwargs):
             assert train_data["label"].dtype.kind == tuning_data["label"].dtype.kind == "f"
             assert kwargs["column_types"] == {"image": "image_path", "label": "numerical"}
             self.backbone = hyperparameters["model.timm_image.checkpoint_name"].split(".")[0]
+            writer = EventFileWriter(self.fit_path)
+            try:
+                for step, score in ((1, 3.0), (1, 2.5), (2, float("nan")), (3, 1.5)):
+                    summary = Summary(value=[Summary.Value(tag="val_root_mean_squared_error", simple_value=score)])
+                    writer.add_event(Event(wall_time=time(), step=step, summary=summary))
+            finally:
+                writer.close()
 
         def save(self, path, *, standalone):
             Path(path).write_text(self.backbone)
@@ -281,7 +321,7 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
                 "splits": {
                     split: [{"image": f"{split}-{row}.png", "label": label} for row, label in enumerate(labels)]
                     for split, labels in {
-                        "train": [2.0, 2.0],
+                        "train": [2.0, 6.0] if eval_metric else [2.0, 2.0],
                         "tuning": [3.0],
                         "selection": [1.0, 5.0],
                         "holdout": [2.0],
@@ -289,6 +329,7 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
                 },
                 "data_quality": {"seed": 42},
                 "task_type": "regression",
+                "label_column": "wheat_head_count",
             }
         ),
         encoding="utf-8",
@@ -326,8 +367,18 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
         "metrics.json",
         "holdout_metrics.json",
         "selection_metrics.json",
+        "training_progress.json",
         "training_summary.json",
     }
+    history = json.loads((results / "training_progress.json").read_text())
+    assert history["split"] == "tuning"
+    assert history["metric"] == "root_mean_squared_error"
+    assert [point["step"] for point in history["points"]] == [1, 1, 3]
+    expected_values = [6.0, 5.0, 3.0] if eval_metric else [3.0, 2.5, 1.5]
+    assert [point["value"] for point in history["points"]] == expected_values
+    assert all(point["elapsed_seconds"] >= 0 for point in history["points"])
+    assert plotted[:3] == [([1, 3], expected_values[1:])] * 3
+    assert [values for _, values in plotted[3:]] == [expected_values] * 3
     rows = json.loads(leaderboard.metadata["data"])
     assert {row["checkpoint"]: row["checkpoint_license"] for row in rows} == CHECKPOINT_LICENSES
     assert all(row["holdout_status"] == "completed" for row in rows)
@@ -336,7 +387,19 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     assert (
         first[f"selection_{metadata['eval_metric']['name']}"] < second[f"selection_{metadata['eval_metric']['name']}"]
     )
-    assert f"by <b>selection {ranking_label}</b>" in Path(leaderboard.path).read_text()
+    html = Path(leaderboard.path).read_text()
+    assert f"by <b>selection {ranking_label}</b>" in html
+    assert f"<th>Selection {ranking_label} ↓</th><th>Holdout {ranking_label}</th>" in html
+    assert "<th>Holdout RMSE</th>" in html
+    assert "<th>Holdout MAE</th>" in html
+    assert "Model performance summary" not in html
+    assert "Holdout scores use 1 unseen image" in html
+    assert "Errors are in target units (wheat head count)" in html
+    assert html.index("</table>") < html.index("<summary>Training progress</summary>")
+    assert 'id="training-progress-step" type="radio" name="training-progress-view" checked' in html
+    assert "Tuning RMSE by training step" in html
+    assert "Tuning RMSE by elapsed fit time" in html
+    assert html.count("data:image/png;base64,") == 2
 
     notebook = json.loads((Path(model.path) / metadata["location"]["notebook"]).read_text())
     displayed = []

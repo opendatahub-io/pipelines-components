@@ -50,6 +50,7 @@ def test_compiled_prototype(tmp_path, use_gpu, image_mode):
     executors = spec["deploymentSpec"]["executors"]
     loader = executors["exec-multimodal-image-data-loader"]["container"]
     trainer = executors["exec-autogluon-multimodal-models-training"]["container"]
+    assert all(part.isascii() for part in trainer["command"])
     publisher = executors["exec-publish-component-stage-map"]["container"]
     assert "__KFP_EMBEDDED_ASSET_DIR" in trainer["command"][-1]
     assert "__KFP_EMBEDDED_ASSET_FILE" in publisher["command"][-1]

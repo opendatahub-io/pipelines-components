@@ -64,7 +64,7 @@ reports RMSE and MAE, with smaller errors ranking first.
 
 Each completed backbone directory contains `predictor/`, `model.json`, `metrics/`,
 and the generated predictor notebook under `notebooks/`. The HTML leaderboard
-contains the model ranking, holdout scores, and artifact URIs. The status artifact
+contains the model ranking, holdout scores, tuning curves, and artifact URIs. The status artifact
 records the training stages and candidate counts.
 
 ### Evaluation files
@@ -79,6 +79,7 @@ records the training stages and candidate counts.
 | `classification_report.json` | Holdout precision, recall, F1, and support per class and macro averages. |
 | `curves.json` | Holdout ROC and precision–recall curves using the tabular AutoML schema. Binary runs record the configured positive class or the second predictor class by default. Multiclass runs report one-vs-rest curves. The file is present when curve generation succeeds. |
 | `training_summary.json` | Fit duration and training device. |
+| `training_progress.json` | Tuning accuracy or RMSE in target units, with elapsed fit time and optimizer step for each recorded validation check. Present when AutoMM emits tuning metrics. |
 
 The confusion matrices, classification report, and curves are generated for classification tasks.
 

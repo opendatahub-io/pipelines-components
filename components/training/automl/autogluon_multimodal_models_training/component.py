@@ -71,13 +71,14 @@ def autogluon_multimodal_models_training(
     from pathlib import Path
     from statistics import mean
     from tempfile import TemporaryDirectory
-    from time import monotonic
+    from time import monotonic, time
 
     import numpy as np
     import pandas as pd
     import torch
     from autogluon.multimodal import MultiModalPredictor
     from sklearn.metrics import mean_absolute_error, mean_squared_error
+    from sklearn.preprocessing import StandardScaler
 
     if "__KFP_EMBEDDED_ASSET_DIR" in globals():
         import leaderboard_utils
@@ -92,10 +93,11 @@ def autogluon_multimodal_models_training(
     logging.getLogger(ComponentStatusTracker.__module__).setLevel(logging.INFO)
     logger = logging.getLogger(__name__)
     checkpoints = (
-        ("mobilenetv3_small_100.lamb_in1k", "Apache-2.0"),
-        ("efficientnet_b0.ra_in1k", "Apache-2.0"),
-        ("swin_tiny_patch4_window7_224.ms_in1k", "MIT"),
+        ("mobilenetv3_small_100.lamb_in1k", "MobileNetV3 Small", "Apache-2.0"),
+        ("efficientnet_b0.ra_in1k", "EfficientNet-B0", "Apache-2.0"),
+        ("swin_tiny_patch4_window7_224.ms_in1k", "Swin-Tiny", "MIT"),
     )
+    model_labels = {checkpoint.partition(".")[0]: label for checkpoint, label, _ in checkpoints}
     budget = 600
     notebook_relpath = "notebooks/automl_multimodal_predictor_notebook.ipynb"
 
@@ -167,19 +169,36 @@ def autogluon_multimodal_models_training(
             },
         }
 
+    def read_tuning_history(fit_dir, started_at):
+        if not any(fit_dir.glob("events.out.tfevents.*")):
+            return []
+        from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+        events = EventAccumulator(str(fit_dir), size_guidance={"scalars": 0}).Reload()
+        tag = f"val_{checkpoint_metric}"
+        if tag not in events.Tags()["scalars"]:
+            return []
+        return [
+            {"elapsed_seconds": round(max(0.0, event.wall_time - started_at), 3), "step": event.step, "value": value}
+            for event in sorted(events.Scalars(tag), key=lambda event: event.wall_time)
+            if isfinite(event.wall_time) and isfinite(value := event.value * tuning_metric_scale)
+        ]
+
     def fit_backbone(checkpoint, candidate_dir, scratch):
         column_types = {"image": "image_path"}
         if is_regression:
             # AutoMM treats a constant training label as null during type inference.
             column_types["label"] = "numerical"
+        fit_dir = scratch / "fit"
         predictor = MultiModalPredictor(
             label="label",
             problem_type=staged["task_type"],
             eval_metric=checkpoint_metric,
-            path=str(scratch / "fit"),
+            path=str(fit_dir),
             verbosity=0,
         )
         started = monotonic()
+        started_at = time()
         predictor.fit(
             train_data=frames["train"],
             tuning_data=frames["tuning"],
@@ -198,7 +217,12 @@ def autogluon_multimodal_models_training(
         )
         fit_seconds = round(monotonic() - started, 3)
         predictor.save(str(candidate_dir / "predictor"), standalone=True)
-        return fit_seconds
+        try:
+            history = read_tuning_history(fit_dir, started_at)
+        except Exception as error:
+            logger.warning("Could not read training progress for %s (%s).", checkpoint, type(error).__name__)
+            history = []
+        return fit_seconds, history
 
     def frame(rows):
         return pd.DataFrame([{"image": str(split_path.parent / row["image"]), "label": row["label"]} for row in rows])
@@ -212,9 +236,12 @@ def autogluon_multimodal_models_training(
             staged = json.loads(split_path.read_text(encoding="utf-8"))
             frames = {split: frame(staged["splits"][split]) for split in ("train", "tuning", "selection", "holdout")}
             is_regression = staged["task_type"] == "regression"
+            tuning_metric_scale = 1.0
             if is_regression:
                 metric_labels = {"root_mean_squared_error": "RMSE", "mean_absolute_error": "MAE"}
                 checkpoint_metric = "root_mean_squared_error"
+                # AutoMM 1.6.3 fits StandardScaler to the training labels. Convert its logged RMSE back to target units.
+                tuning_metric_scale = float(StandardScaler().fit(frames["train"][["label"]]).scale_[0])
             else:
                 metric_labels = {
                     "accuracy": "accuracy",
@@ -239,8 +266,9 @@ def autogluon_multimodal_models_training(
 
         candidates = []
         failed = []
+        tuning_history = {}
         with status.stage("train_backbones"):
-            for checkpoint, checkpoint_license in checkpoints:
+            for checkpoint, _, checkpoint_license in checkpoints:
                 backbone = checkpoint.partition(".")[0]
                 status.record("train_backbones", "running", message={"level": "info", "text": f"Training {backbone}."})
                 try:
@@ -248,7 +276,7 @@ def autogluon_multimodal_models_training(
                         scratch = Path(candidate_work)
                         candidate_dir = scratch / backbone
                         candidate_dir.mkdir()
-                        fit_seconds = fit_backbone(checkpoint, candidate_dir, scratch)
+                        fit_seconds, history = fit_backbone(checkpoint, candidate_dir, scratch)
                         selection, confusion, _, _ = evaluate(candidate_dir, frames["selection"])
 
                         results_dir = candidate_dir / "metrics"
@@ -263,6 +291,11 @@ def autogluon_multimodal_models_training(
                             results_dir / "training_summary.json",
                             {"fit_seconds": fit_seconds, "device": "gpu" if use_gpu else "cpu"},
                         )
+                        if history:
+                            write_json(
+                                results_dir / "training_progress.json",
+                                {"split": "tuning", "metric": checkpoint_metric, "points": history},
+                            )
                         notebook = candidate_dir / notebook_relpath
                         notebook.parent.mkdir()
                         notebook.write_bytes(notebook_bytes)
@@ -312,6 +345,8 @@ def autogluon_multimodal_models_training(
                     continue
 
                 uri = f"{root_uri}/{backbone}"
+                if history:
+                    tuning_history[model_labels[backbone]] = history
                 candidates.append(
                     {
                         "model": backbone,
@@ -377,35 +412,79 @@ def autogluon_multimodal_models_training(
         with status.stage("publish_results"):
             winner = candidates[0]
             rows = candidates + failed
-            labels = {
-                "model": "Backbone",
+            metric_name = metric_labels[ranking_metric]
+            selection_key = f"selection_{ranking_metric}"
+            holdout_key = f"holdout_{ranking_metric}"
+            # Build arrows at runtime so the embedded trainer source stays ASCII for KFP manifest storage.
+            direction = chr(0x2193 if is_regression else 0x2191)
+            main_metrics = {
+                selection_key: f"Selection {metric_name} {direction}",
+                holdout_key: f"Holdout {metric_name}",
+            }
+            if is_regression:
+                main_metrics.update(
+                    (f"holdout_{metric}", f"Holdout {label}")
+                    for metric, label in metric_labels.items()
+                    if metric != ranking_metric
+                )
+            detail_fields = {
                 "checkpoint": "Checkpoint",
                 "checkpoint_license": "Weight license",
-                "status": "Training status",
-                **{f"selection_{metric}": f"Selection {label}" for metric, label in metric_labels.items()},
-                "holdout_status": "Holdout status",
-                **{f"holdout_{metric}": f"Holdout {label}" for metric, label in metric_labels.items()},
-                "fit_seconds": "Fit time (s)",
+                "failure_type": "Failure",
+                **{
+                    f"{split.lower()}_{metric}": f"{split} {label}"
+                    for split in ("Selection", "Holdout")
+                    for metric, label in metric_labels.items()
+                },
             }
-            if failed:
-                labels["failure_type"] = "Failure"
-            labels.update(notebook="notebook", predictor="predictor")
-            display_rows = [
-                {label: leaderboard_utils._format_metric_value(row.get(key, "")) for key, label in labels.items()}
-                for row in rows
-            ]
+            display_rows = []
+            for row in rows:
+                missing = "Training failed" if row["status"] == "failed" else "Holdout unavailable"
+                scores = {
+                    label: leaderboard_utils._format_metric_value(row.get(key, missing if key == holdout_key else ""))
+                    for key, label in main_metrics.items()
+                }
+                details = {
+                    label: leaderboard_utils._format_metric_value(row[key])
+                    for key, label in detail_fields.items()
+                    if key in row and key not in main_metrics
+                }
+                display_rows.append(
+                    {
+                        "Model": model_labels[row["model"]],
+                        **scores,
+                        "Fit time (s)": f"{row['fit_seconds']:.1f}" if "fit_seconds" in row else "",
+                        "details": details,
+                        "notebook": row.get("notebook", ""),
+                        "predictor": row.get("predictor", ""),
+                    }
+                )
             ranks = pd.Index([row.get("rank", "") for row in rows], name="Rank")
             table = leaderboard_utils._build_leaderboard_table(
-                pd.DataFrame(display_rows, index=ranks), highlight_winner=True
+                pd.DataFrame(display_rows, index=ranks), highlight_winner=True, include_details=True
             )
+            training_progress = leaderboard_utils._build_training_progress(
+                tuning_history,
+                metric=metric_labels[checkpoint_metric],
+                lower_is_better=is_regression,
+            )
+            holdout_count = len(frames["holdout"])
+            image_label = "image" if holdout_count == 1 else "images"
+            description = f"Holdout scores use {holdout_count:,} unseen {image_label} and do not affect rank."
+            if is_regression:
+                target = staged.get("label_column", "label").replace("_", " ")
+                description += f" Errors are in target units ({target})."
             html = leaderboard_utils._build_leaderboard_html(
                 template_path=Path(leaderboard_utils.__file__).with_name("leaderboard_html_template.html"),
                 table_html=table,
-                eval_metric=f"selection {metric_labels[ranking_metric]}",
-                best_model_name=winner["model"],
+                eval_metric=f"selection {metric_name}",
+                best_model_name=model_labels[winner["model"]],
                 num_models=len(candidates),
                 heading="AutoML Multimodal Leaderboard",
-                description="Holdout scores are reported separately from the ranking.",
+                description=description,
+                winner_label="Top on selection",
+                winner_note="Holdout unavailable" if winner["holdout_status"] == "failed" else "",
+                training_progress_html=training_progress,
             )
             Path(leaderboard.path).write_text(html, encoding="utf-8")
             leaderboard.metadata["data"] = json.dumps(rows, allow_nan=False)

@@ -162,9 +162,12 @@ Each fit has a 600-second budget and uses the same training and tuning splits.
 The HTML leaderboard ranks classifiers by selection accuracy, balanced accuracy,
 or macro F1. It ranks regressors by lowest selection RMSE (default) or MAE.
 AutoMM uses tuning accuracy or tuning RMSE for checkpoint selection, depending on
-the task. The leaderboard
-reports holdout scores separately and records fit durations, failures, and artifact
-locations. For binary curves, set `positive_class` to the desired training label
+the task. The leaderboard table compares selection and holdout scores, shows fit
+times and artifact locations, and reports the holdout sample size. Expand a row's
+details for checkpoint information and secondary metrics. The Training progress
+chart shows tuning accuracy or RMSE by training step. Switch to elapsed fit time
+to compare how quickly each model reaches a score.
+For binary curves, set `positive_class` to the desired training label
 or use the second predictor class by default. A successful run requires at least
 one completed holdout evaluation.
 
