@@ -48,6 +48,11 @@ jobs:
         include:
           - name: example
             context: docs/examples
+          - name: components-training-automl-autogluon_multimodal_models_training
+            context: components/training/automl/autogluon_multimodal_models_training
+            build-context: .
+            # The pinned PyTorch and torchvision CUDA 12.8 wheels are x86-64 only on Linux.
+            platforms: linux/amd64
           - name: pipelines-training-automl-autogluon_tabular_training_pipeline
             context: pipelines/training/automl/autogluon_tabular_training_pipeline
           - name: pipelines-training-autorag-documents_rag_optimization_pipeline
@@ -110,7 +115,9 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          platforms: ${{ (env.SHOULD_PUSH == 'true') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+          platforms: >-
+            ${{ matrix.platforms ||
+                ((env.SHOULD_PUSH == 'true') && 'linux/amd64,linux/arm64' || 'linux/amd64') }}
 
       - name: Save image for PR validation
         if: github.event_name == 'pull_request'
