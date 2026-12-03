@@ -21,6 +21,10 @@ def _frequency_grid_size(first, last, offset):
     closed_right = pd.Grouper(freq=offset).closed == "right"
     first = offset.rollforward(first.normalize()) if closed_right else offset.rollback(first.normalize())
     last = last.normalize()
+    business_hour = isinstance(offset, pd.offsets.BusinessHour)
+    if business_hour:
+        # Pandas builds business-hour edges through the normalized end plus one offset.
+        last += offset
 
     def reaches_last(steps):
         try:
@@ -38,6 +42,9 @@ def _frequency_grid_size(first, last, offset):
             upper = middle
         else:
             lower = middle + 1
+    if business_hour:
+        # The search ends at the first edge past the range. The last included edge closes the final bin.
+        return lower - 1
     return lower + 1 if closed_right else lower
 
 

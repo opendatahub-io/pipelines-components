@@ -76,6 +76,19 @@ def test_calendar_estimate_matches_resampler(freq, start, end):
     assert _frequency_grid_size(dates[0], dates[-1], pd.tseries.frequencies.to_offset(freq)) == expected
 
 
+@pytest.mark.parametrize("freq", ["bh", "cbh"])
+def test_business_hour_expansion_counts_the_last_bin(freq):
+    """Include the last partial business-hour bin when enforcing the expansion limit."""
+    first = pd.Timestamp("2024-01-01 10:00")
+    last = pd.Timestamp("2024-12-14 00:00")
+    dates = pd.DatetimeIndex([first, last])
+    actual = len(pd.Series([1, 2], index=dates).resample(freq).mean())
+    assert actual == 2001
+    assert _frequency_grid_size(first, last, pd.tseries.frequencies.to_offset(freq)) == actual
+    with pytest.raises(ValueError, match=r"1000\.5x.*1000x limit"):
+        validate_frequency_expansion(panel(dates), freq)
+
+
 def test_aggregate_expansion_memory_budget(monkeypatch):
     """Multiple individually safe items can exceed the task's total memory budget."""
     from .. import timeseries_frequency

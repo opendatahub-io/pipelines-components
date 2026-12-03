@@ -299,25 +299,18 @@ def autogluon_timeseries_models_training(
         predictor_path = Path(workspace_path) / "timeseries_predictor"
 
         status.record("model_selection", "started")
+        train_keys = load_training_timestamps(train_ts)
         frequency_source = "explicit"
         if effective_freq is None:
-            frequency_source = "inferred"
-            try:
-                effective_freq = train_ts.infer_frequency(num_items=None, raise_if_irregular=True)
-            except ValueError:
-                train_keys = load_training_timestamps(train_ts)
-                effective_freq, frequency_source = infer_training_frequency(train_keys)
-                del train_keys
-                if frequency_source == "gaps":
-                    validate_frequency_grid(train_ts, effective_freq, name="selection training data")
-                else:
-                    validate_frequency_expansion(train_ts, effective_freq, name="selection training data")
-        else:
-            train_keys = load_training_timestamps(train_ts)
-            if train_keys.infer_frequency(num_items=None) != effective_freq:
-                validate_frequency_expansion(train_keys, effective_freq, name="full training data")
-            del train_keys
-            if train_ts.infer_frequency(num_items=None) != effective_freq:
+            effective_freq, frequency_source = infer_training_frequency(train_keys)
+        elif train_keys.infer_frequency(num_items=None) != effective_freq:
+            validate_frequency_expansion(train_keys, effective_freq, name="full training data")
+        del train_keys
+
+        if train_ts.infer_frequency(num_items=None) != effective_freq:
+            if frequency_source == "gaps":
+                validate_frequency_grid(train_ts, effective_freq, name="selection training data")
+            else:
                 validate_frequency_expansion(train_ts, effective_freq, name="selection training data")
 
         status.record(
@@ -399,6 +392,8 @@ def autogluon_timeseries_models_training(
         # Create model config
         model_config = {
             "prediction_length": prediction_length,
+            "freq": effective_freq,
+            "frequency_source": frequency_source,
             "eval_metric": eval_metric,
             "target": target,
             "id_column": id_column,
@@ -520,27 +515,15 @@ def autogluon_timeseries_models_training(
 
         ts_inference_block = _build_timeseries_inference_block()
 
-        # In the default path, detect the refit cadence independently as AutoGluon did
-        # before freq was exposed. The gap path already resolved it from both splits.
-        refit_freq, refit_frequency_source = effective_freq, frequency_source
-        if frequency_source == "inferred":
-            refit_freq, refit_frequency_source = infer_training_frequency(full_train_ts_df)
         # Reuse the converted panel across all refits and backtest windows.
-        if refit_frequency_source == "gaps":
+        if frequency_source == "gaps":
             validate_frequency_expansion(
-                full_train_ts_df, refit_freq, name="full training data", max_expansion=MAX_GAP_EXPANSION
+                full_train_ts_df, effective_freq, name="full training data", max_expansion=MAX_GAP_EXPANSION
             )
-            full_train_ts_df = resample(full_train_ts_df, refit_freq, "full training data")
-        elif refit_frequency_source == "explicit" and full_train_ts_df.infer_frequency(num_items=None) != refit_freq:
-            validate_frequency_expansion(full_train_ts_df, refit_freq, name="full training data")
-            full_train_ts_df = resample(full_train_ts_df, refit_freq, "full training data")
-
-        if refit_freq != effective_freq or refit_frequency_source != frequency_source:
-            # A new cadence or grid policy must be applied to the original holdout observations.
-            test_ts = prepare_holdout(load_timeseries(test_data.path), refit_freq, refit_frequency_source)
-        if refit_freq != effective_freq:
-            model_config["selection_freq"] = effective_freq
-        model_config.update(freq=refit_freq, frequency_source=refit_frequency_source)
+            full_train_ts_df = resample(full_train_ts_df, effective_freq, "full training data")
+        elif frequency_source == "explicit" and full_train_ts_df.infer_frequency(num_items=None) != effective_freq:
+            validate_frequency_expansion(full_train_ts_df, effective_freq, name="full training data")
+            full_train_ts_df = resample(full_train_ts_df, effective_freq, "full training data")
 
         # Open the MLflow parent run around the refit loop so each model is logged as a
         # nested child run the moment it finishes (incremental updates). TimeSeriesPredictor
@@ -594,7 +577,7 @@ def autogluon_timeseries_models_training(
                         train_data=full_train_ts_df,
                         path=Path(workspace_path) / "timeseries_refit",
                         predictor_kwargs={
-                            "freq": refit_freq,
+                            "freq": effective_freq,
                             "prediction_length": prediction_length,
                             "target": target,
                             "eval_metric": eval_metric,
@@ -754,8 +737,8 @@ def autogluon_timeseries_models_training(
                 "refit_and_evaluate",
                 "completed",
                 metrics={
-                    "freq": refit_freq,
-                    "frequency_source": refit_frequency_source,
+                    "freq": effective_freq,
+                    "frequency_source": frequency_source,
                     "model_count": len(model_names_full),
                     "eval_metric": eval_metric,
                     "refit_base_models": list(refit_plan.fitted),
