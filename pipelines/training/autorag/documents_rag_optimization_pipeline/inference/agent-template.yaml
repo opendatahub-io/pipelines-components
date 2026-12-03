@@ -8,7 +8,9 @@ metadata:
       AutoRAG inference agent (odh-autorag-inference) serving a completed
       pattern; TokenReview-authenticated Responses API plus unauthenticated
       health check. Create the pattern ConfigMap and the MaaS/database secrets
-      before applying.
+      before applying, and have a cluster administrator grant the agent
+      ServiceAccount the system:auth-delegator role (cluster-scoped, kept out
+      of this template on purpose).
 parameters:
   - name: NS
     required: true
@@ -37,20 +39,13 @@ objects:
     kind: ServiceAccount
     metadata:
       name: ${APP_NAME}-caller
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: ClusterRoleBinding
+  - apiVersion: v1
+    kind: Secret
     metadata:
-      # "." separator: namespace names cannot contain dots, so the name is
-      # unambiguously split into namespace and app name.
-      name: ${NS}.${APP_NAME}-auth-delegator
-    subjects:
-      - kind: ServiceAccount
-        name: ${APP_NAME}
-        namespace: ${NS}
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: ClusterRole
-      name: system:auth-delegator
+      name: ${APP_NAME}-reviewer-token
+      annotations:
+        kubernetes.io/service-account.name: ${APP_NAME}
+    type: kubernetes.io/service-account-token
   - apiVersion: apps/v1
     kind: Deployment
     metadata:
@@ -81,20 +76,15 @@ objects:
               ports:
                 - containerPort: 8080
                   protocol: TCP
-              # The reviewer credential is the pod's own projected
-              # ServiceAccount token, read at startup so every (re)start picks
-              # up the kubelet-rotated value — no long-lived token secret.
-              command: ["/bin/sh", "-c"]
-              args:
-                - >-
-                  export K8S_REVIEWER_TOKEN="$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)"
-                  && exec uvicorn auth_wrapper:app --host 0.0.0.0 --port 8080
               envFrom:
                 - secretRef: {name: "${MAAS_SECRET_NAME}"}
                 - secretRef: {name: "${DB_SECRET_NAME}"}
               env:
                 - name: K8S_API_URL
                   value: "https://kubernetes.default.svc"
+                - name: K8S_REVIEWER_TOKEN
+                  valueFrom:
+                    secretKeyRef: {name: "${APP_NAME}-reviewer-token", key: token}
                 - name: ALLOWED_SA_USERNAME
                   value: "system:serviceaccount:${NS}:${APP_NAME}-caller"
               resources:

@@ -29,7 +29,7 @@ oc apply -n <namespace> -f - <<'EOF'
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: autorag-inference-config
+  name: <app-name>-config
 data:
   agent_config.json: |
     {
@@ -94,9 +94,9 @@ mounts are not refreshed in place — restart the pods after changing the
 configuration (`oc rollout restart deployment/<app-name> -n <namespace>`).
 
 **Administrator prerequisite**: the `system:auth-delegator`
-ClusterRoleBinding is cluster-scoped. A project administrator cannot create
-it; ask a cluster administrator to grant it once per application (the apply
-above creates it when run with sufficient permissions, or explicitly):
+ClusterRoleBinding is cluster-scoped and deliberately kept out of the
+template, so a project administrator can apply everything the template
+contains. Ask a cluster administrator to grant it once per application:
 
 ```bash
 oc adm policy add-cluster-role-to-user system:auth-delegator \
@@ -113,7 +113,7 @@ Credential notes:
   provider-prefixed database keys (`MILVUS_*`, `PGVECTOR_*`, `NEO4J_*`).
   Secrets from Data Connection-style objects with other key names must be
   mapped first (see the
-  [AutoRAG property mapping](../../../components/training/autorag/shared/README.md#property-mapping)).
+  [AutoRAG property mapping](../../../../../components/training/autorag/shared/README.md#property-mapping)).
 - The Route uses edge TLS termination: traffic inside the cluster is plain
   HTTP. That is fine for trusted development clusters; use re-encrypt
   termination with a trusted backend certificate for production.
@@ -157,11 +157,14 @@ curl -sf "https://$ROUTE/v1/responses" \
 
 ## Undeploy
 
-Remove deployment resources and the ConfigMap. Deleting the cluster-scoped
-ClusterRoleBinding requires the same administrator permissions as creating it.
+Remove deployment resources and the ConfigMap. Removing the cluster-scoped
+ClusterRoleBinding is a separate administrator command:
 
 ```bash
 oc process -f agent-template.yaml -p NS=<namespace> -p APP_NAME=<app-name> \
   | oc delete -n <namespace> --ignore-not-found -f -
 oc delete configmap <app-name>-config -n <namespace> --ignore-not-found
+# cluster administrator:
+oc adm policy remove-cluster-role-from-user system:auth-delegator \
+  -z <app-name> -n <namespace>
 ```
