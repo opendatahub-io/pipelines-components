@@ -431,11 +431,7 @@ def autogluon_timeseries_models_training(
 
         status.record("refit_and_evaluate", "started")
 
-        extra_train_ts_df = TimeSeriesDataFrame.from_path(
-            path=extra_train_data_path,
-            id_column=id_column,
-            timestamp_column=timestamp_column,
-        )
+        extra_train_ts_df = load_timeseries(extra_train_data_path)
         full_train_ts_df = TimeSeriesDataFrame(pd.concat([train_ts, extra_train_ts_df], axis=0))
         del extra_train_ts_df, train_ts
         if not full_train_ts_df.index.is_monotonic_increasing:
@@ -539,10 +535,10 @@ def autogluon_timeseries_models_training(
             validate_frequency_expansion(full_train_ts_df, refit_freq, name="full training data")
             full_train_ts_df = resample(full_train_ts_df, refit_freq, "full training data")
 
-        if refit_freq != effective_freq:
-            # Apply the new cadence to the original observations, including any rows
-            # aggregated for selection. Reload only when the cadences differ.
+        if refit_freq != effective_freq or refit_frequency_source != frequency_source:
+            # A new cadence or grid policy must be applied to the original holdout observations.
             test_ts = prepare_holdout(load_timeseries(test_data.path), refit_freq, refit_frequency_source)
+        if refit_freq != effective_freq:
             model_config["selection_freq"] = effective_freq
         model_config.update(freq=refit_freq, frequency_source=refit_frequency_source)
 

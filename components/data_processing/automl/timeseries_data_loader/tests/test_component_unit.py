@@ -908,13 +908,21 @@ class TestTimeseriesDataLoaderScenarioMatrix:
     @mock.patch.dict(os.environ, mocked_env_variables, clear=True)
     def test_numeric_fractional_year_timestamps_split_by_order(self, tmp_path):
         """Non-ISO numeric time axis (fractional year) sorts and splits chronologically."""
-        result, sampled = _run_loader(tmp_path, self._fractional_year_csv())
+        csv_body = self._fractional_year_csv()
+        result, sampled = _run_loader(tmp_path, csv_body)
         assert result.sample_config["total_rows_loaded"] == MIN_VALID_RECORDS
         test_rows = _read_csv_rows(sampled.path)
         assert len(test_rows) == 20
         # Latest observations by time should land in test for default 20% per-series split.
         targets = sorted(int(r["target"]) for r in test_rows)
         assert targets == list(range(800, 1000, 10))
+        original = pd.read_csv(io.StringIO(csv_body))["timestamp"].tail(20).reset_index(drop=True)
+        pd.testing.assert_series_equal(pd.read_parquet(sampled.path)["timestamp"], original)
+
+        status = json.loads((tmp_path / "component_status" / "component_status.json").read_text())
+        preparation = next(stage for stage in status["stages"] if stage["id"] == "prepare_data")
+        assert preparation["metrics"]["irregular_series"] == 0
+        assert "message" not in preparation["status"]
 
     @mock.patch.dict(os.environ, mocked_env_variables, clear=True)
     def test_fixture_minimal_panel_matches_inline_generator(self, tmp_path):

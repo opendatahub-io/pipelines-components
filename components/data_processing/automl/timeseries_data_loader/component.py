@@ -564,10 +564,13 @@ def timeseries_data_loader(
                 "Provide a larger dataset or fix invalid timestamps, null ids, and duplicate keys."
             )
 
-        irregular_series = sum(
-            len(timestamps) >= 3 and pd.infer_freq(pd.DatetimeIndex(timestamps)) is None
-            for _, timestamps in df.groupby(id_column, sort=False)[timestamp_column]
-        )
+        irregular_series = 0
+        # Fractional years remain numeric. DatetimeIndex would interpret them as epoch nanoseconds.
+        if pd.api.types.is_datetime64_any_dtype(df[timestamp_column]):
+            irregular_series = sum(
+                len(timestamps) >= 3 and pd.infer_freq(pd.DatetimeIndex(timestamps)) is None
+                for _, timestamps in df.groupby(id_column, sort=False)[timestamp_column]
+            )
         frequency_warning = None
         if irregular_series:
             text = (
