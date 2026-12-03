@@ -22,8 +22,8 @@ cryptography==50.0.2 \
     --hash=sha256:e85e81c317f2b77bb0035a09de7a28e3eed14bfa504b109842c0e56d78ab5114
 docstring-parser==0.18.0 \
     --hash=sha256:670b98f396abd42e66b2c76f5920ead3a09350476a00cde57ae97b86c84bb220
-durationpy==0.11 \
-    --hash=sha256:71c662845428c8f6e7ba2668b76fc77eba9ad5c13cdeb125d2c09fffb9a0260b
+durationpy==0.12 \
+    --hash=sha256:ad343dbfc36b37bd57938b298bfde2cdf31621a0fed439d247a7c9ec2eba86bb
 google-api-core==2.44.0 \
     --hash=sha256:afced7e8ea9696489b78396a36ed2da053ae03f4113476802cf6b45e8f6ae58e
 google-auth==2.63.1 \

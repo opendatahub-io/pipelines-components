@@ -60,6 +60,7 @@ def models_pre_selector(
     SAMPLE_SIZE = 5
     RANDOM_SEED = 17
 
+    preset = (preset or "").strip() or "speed"
     if preset not in VALID_PRESETS:
         raise ValueError(f"preset must be one of {VALID_PRESETS}; got {preset!r}.")
 

@@ -1,0 +1,20 @@
+--index-url https://packages.redhat.com/api/pypi/public-rhai/cuda13.0-torch2.15-el9.8/simple
+
+onnxruntime-gpu @ https://packages.redhat.com/api/pulp-content/public-rhai/cuda13.0-torch2.13-el9.8/onnxruntime_gpu-1.25.0-5-cp312-cp312-linux_aarch64.whl ; platform_machine == 'aarch64' and sys_platform == 'linux' \
+    --hash=sha256:95305be311023b02f6ca834f9702343b64b363a2f02fca4f764ae537cf87fc96
+    # via -r requirements-gpu.in
+onnxruntime-gpu @ https://packages.redhat.com/api/pulp-content/public-rhai/cuda13.0-torch2.13-el9.8/onnxruntime_gpu-1.25.0-5-cp312-cp312-linux_x86_64.whl ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:dda49e4991d7fa75940ccd711fd57d5cdb06a32cb9f022d8c7d4d64c57e55c02
+    # via -r requirements-gpu.in
+torch==2.15.0 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') \
+    --hash=sha256:1ccfd93c44876948c516d3d139ab3f774b864a27da81ffa9394ec4258d37146e \
+    --hash=sha256:5b7cd364a8d2a84046cd1cb75235636935fe3727efb44b3293faa6a8c8c8354c
+    # via -r requirements-gpu.in
+torchvision==0.29.0 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') \
+    --hash=sha256:ccba35562e000393d6755d71fe6a96554ec65d6dfd1269b4c0d9c9e361ebbe66 \
+    --hash=sha256:d0894eb961161322c8919725af63fa7fb56ad2ee7d259a3cc25e3b5c753fed3c
+    # via -r requirements-gpu.in
+triton==3.6.0 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') \
+    --hash=sha256:c509cdb9f546ac9e2d16e2a6d5e57611a49313e3f2ca7376dcd4094985ebb832 \
+    --hash=sha256:ff37a1bc3bbdf2747aef6e987b8f395d6fee4831a47b52337bcc7419c43c9d79
+    # via -r requirements-gpu.in
