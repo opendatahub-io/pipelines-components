@@ -40,7 +40,9 @@ objects:
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRoleBinding
     metadata:
-      name: ${NS}-${APP_NAME}-auth-delegator
+      # "." separator: namespace names cannot contain dots, so the name is
+      # unambiguously split into namespace and app name.
+      name: ${NS}.${APP_NAME}-auth-delegator
     subjects:
       - kind: ServiceAccount
         name: ${APP_NAME}
@@ -49,13 +51,6 @@ objects:
       apiGroup: rbac.authorization.k8s.io
       kind: ClusterRole
       name: system:auth-delegator
-  - apiVersion: v1
-    kind: Secret
-    metadata:
-      name: ${APP_NAME}-reviewer-token
-      annotations:
-        kubernetes.io/service-account.name: ${APP_NAME}
-    type: kubernetes.io/service-account-token
   - apiVersion: apps/v1
     kind: Deployment
     metadata:
@@ -76,7 +71,9 @@ objects:
           containers:
             - name: ${APP_NAME}
               image: ${IMAGE}
-              imagePullPolicy: IfNotPresent
+              # Always pull: the default image reference is a moving tag, and a
+              # cached node image would pin an old revision.
+              imagePullPolicy: Always
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
@@ -84,27 +81,37 @@ objects:
               ports:
                 - containerPort: 8080
                   protocol: TCP
+              # The reviewer credential is the pod's own projected
+              # ServiceAccount token, read at startup so every (re)start picks
+              # up the kubelet-rotated value — no long-lived token secret.
+              command: ["/bin/sh", "-c"]
+              args:
+                - >-
+                  export K8S_REVIEWER_TOKEN="$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)"
+                  && exec uvicorn auth_wrapper:app --host 0.0.0.0 --port 8080
               envFrom:
                 - secretRef: {name: "${MAAS_SECRET_NAME}"}
                 - secretRef: {name: "${DB_SECRET_NAME}"}
               env:
                 - name: K8S_API_URL
                   value: "https://kubernetes.default.svc"
-                - name: K8S_REVIEWER_TOKEN
-                  valueFrom:
-                    secretKeyRef: {name: "${APP_NAME}-reviewer-token", key: token}
                 - name: ALLOWED_SA_USERNAME
                   value: "system:serviceaccount:${NS}:${APP_NAME}-caller"
               resources:
                 requests: {memory: "1Gi", cpu: "500m"}
                 limits: {memory: "2Gi", cpu: "2"}
+              # Startup gets its own generous budget: agent initialization
+              # (MaaS embedding probe, vector store connection) can outlast a
+              # plain liveness probe. Liveness only runs after startup passes.
+              startupProbe:
+                httpGet: {path: /health, port: 8080}
+                periodSeconds: 10
+                failureThreshold: 36
               readinessProbe:
                 httpGet: {path: /health, port: 8080}
-                initialDelaySeconds: 15
                 periodSeconds: 15
               livenessProbe:
                 httpGet: {path: /health, port: 8080}
-                initialDelaySeconds: 60
                 periodSeconds: 30
               volumeMounts:
                 - name: pattern-config
@@ -129,6 +136,10 @@ objects:
     kind: Route
     metadata:
       name: ${APP_NAME}
+      annotations:
+        # Retrieval plus generation can outlast OpenShift's default 30s
+        # backend timeout.
+        haproxy.router.openshift.io/timeout: 120s
     spec:
       to:
         kind: Service
