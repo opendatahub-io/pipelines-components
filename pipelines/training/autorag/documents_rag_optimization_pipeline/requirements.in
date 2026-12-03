@@ -9,6 +9,15 @@ ctranslate2==4.9.0
 opencv-python==4.14.0.94
 # RHAI regex 2026.11.23 lacks a ppc64le wheel.
 regex==2026.11.19
+# Fetch one RHAI build of grpcio per architecture during hermetic prefetch.
+grpcio @ https://packages.redhat.com/api/pulp-content/public-rhai/cpu-torch2.15-el9.8-test/grpcio-1.85.3-2-cp312-cp312-linux_aarch64.whl ; sys_platform == "linux" and platform_machine == "aarch64" \
+    --hash=sha256:9310fac9c0ba1d43975db1b98dbd1c100b35533d56089368129bf80cc7180b7e
+grpcio @ https://packages.redhat.com/api/pulp-content/public-rhai/cpu-torch2.15-el9.8-test/grpcio-1.85.3-1-cp312-cp312-linux_ppc64le.whl ; sys_platform == "linux" and platform_machine == "ppc64le" \
+    --hash=sha256:84b84fcc13ace335d5d0ee238eb7de4344438c15f940e0dd3b781f0c2d9fdbc6
+grpcio @ https://packages.redhat.com/api/pulp-content/public-rhai/cpu-torch2.15-el9.8-test/grpcio-1.85.3-2-cp312-cp312-linux_s390x.whl ; sys_platform == "linux" and platform_machine == "s390x" \
+    --hash=sha256:908df340871a1f0d5a17d66b32c04165cd75dacb8a5971ae3514ed935e02aa06
+grpcio @ https://packages.redhat.com/api/pulp-content/public-rhai/cpu-torch2.15-el9.8-test/grpcio-1.85.3-2-cp312-cp312-linux_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64" \
+    --hash=sha256:edb77cad8e3113a71cf481745cbbfffbc3d73e3aea58f3a9df172527a98089b3
 # Keep the CPU equivalents out of the application lockfile. The image installs
 # the CUDA wheels from requirements-gpu.txt.
 # gpu-lock-packages: torch torchvision triton onnxruntime
