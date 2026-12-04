@@ -27,7 +27,11 @@ COPY pipelines/training/autorag/documents_rag_optimization_pipeline/requirements
 # The application lock omits CPU replacements for these packages, and --no-deps
 # prevents pip from pulling them back in. The build worker has no GPU, so check
 # compiled CUDA support rather than torch.cuda.is_available().
+# ONNX Runtime 1.25 comes from a different RHAI index, so it has its own
+# lockfile. Both GPU lockfiles use version pins, not direct URLs, so Hermeto's
+# prefetched wheels are used in the network-isolated (hermetic) build step.
 RUN pip install --no-cache-dir --no-deps -r /tmp/requirements-gpu.txt && \
+    pip install --no-cache-dir --no-deps -r /tmp/requirements-onnxruntime.txt && \
     pip install --no-cache-dir --no-deps -r /tmp/requirements.txt && \
     python -c 'import torch, torchvision, onnxruntime as ort; assert torch.__version__.startswith("2.15."), torch.__version__; assert torch.version.cuda == "13.0", torch.version.cuda; assert "CUDAExecutionProvider" in ort.get_available_providers(), ort.get_available_providers(); print(torch.__version__, torchvision.__version__, ort.get_available_providers())'
 RUN pip check

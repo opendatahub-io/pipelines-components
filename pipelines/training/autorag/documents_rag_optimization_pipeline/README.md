@@ -78,13 +78,21 @@ on the NVIDIA device assigned to the pod.
 
 The training image uses the Red Hat CUDA 13.0 / PyTorch 2.15 base image.
 `requirements-gpu.txt` pins Torch, TorchVision, and Triton from the CUDA Torch
-2.15 index and references ONNX Runtime GPU 1.25 wheels directly. AutoRAG's
-ai4rag 0.27 dependency expects ONNX Runtime 1.25, and the Torch 2.15 index starts
-at 1.26. The CUDA base and GPU wheels are published for Linux AMD64 and ARM64.
+2.15 index. `requirements-onnxruntime.txt` pins ONNX Runtime GPU 1.25 from the
+CUDA Torch 2.13 index: ai4rag 0.27 requires `onnxruntime~=1.25.0`, and the Torch
+2.15 index starts at 1.26. Hermeto supports only one `--index-url` per
+requirements file, so the two indexes use separate lockfiles.
+
+Both GPU lockfiles use version pins instead of direct URLs. Hermetic build steps
+have no network or DNS, and pip dereferences direct-URL requirements even with
+`--no-index`, so direct URLs bypass the Hermeto wheel cache. The Hermeto
+`prefetch-input` must list both GPU lockfiles with a `binary` filter; otherwise
+Hermeto prefetches sdists only. The CUDA base and GPU wheels are published only
+for Linux AMD64 and ARM64, so build this image only for those platforms.
 
 The application `requirements.txt` installs AutoRAG and its other dependencies
 from the RHOAI CPU Torch 2.15 index. It omits the packages supplied by the GPU
-lockfile. The installs use `--no-deps` to preserve the locked versions. The
+lockfiles. The installs use `--no-deps` to preserve the locked versions. The
 image build checks CUDA support without requiring a GPU on the build worker.
 
 Regenerate the application lockfile with:
@@ -93,11 +101,13 @@ Regenerate the application lockfile with:
 make pipeline-requirements PIPELINE=pipelines/training/autorag/documents_rag_optimization_pipeline
 ```
 
-To regenerate the GPU lockfile, run this from the pipeline directory.
+To regenerate the GPU lockfiles, run this from the pipeline directory.
 
 ```bash
 uv pip compile requirements-gpu.in --no-deps --generate-hashes --emit-index-url \
   --no-header --universal --python-version 3.12 --output-file requirements-gpu.txt
+uv pip compile requirements-onnxruntime.in --no-deps --generate-hashes --emit-index-url \
+  --no-header --universal --python-version 3.12 --output-file requirements-onnxruntime.txt
 ```
 
 The CUDA package index URL ends in `/simple`. The `/simple/torch/` URL is only

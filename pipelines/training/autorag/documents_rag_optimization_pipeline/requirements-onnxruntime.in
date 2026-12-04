@@ -1,0 +1,7 @@
+--index-url https://packages.redhat.com/api/pypi/public-rhai/cuda13.0-torch2.13-el9.8/simple
+
+# ai4rag[text-extraction] 0.27.0 requires onnxruntime~=1.25.0, and the CUDA
+# Torch 2.15 index starts at 1.26. Keep this a version pin, not a direct URL:
+# hermetic builds have no DNS and pip dereferences direct URLs even with
+# --no-index, so a prefetched wheel would be bypassed.
+onnxruntime-gpu==1.25.0; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64")
