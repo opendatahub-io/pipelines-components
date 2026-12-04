@@ -143,6 +143,10 @@ def _write_agent_config_file(file_path: Path, mapping: dict[str, str]) -> None:
             "provider_type": mapping["__PROVIDER_TYPE__"] or "milvus",
             "collection_name": mapping["__COLLECTION_NAME__"],
         },
+        "secrets": {
+            "maas_secret_name": mapping["__MAAS_SECRET_NAME__"],
+            "db_secret_name": mapping["__DB_SECRET_NAME__"],
+        },
     }
     file_path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 

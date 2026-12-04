@@ -1,0 +1,147 @@
+---
+apiVersion: template.openshift.io/v1
+kind: Template
+metadata:
+  name: autorag-inference-agent
+  annotations:
+    description: >
+      AutoRAG inference agent (odh-autorag-inference) serving a completed
+      pattern; TokenReview-authenticated Responses API plus unauthenticated
+      health check. Create the pattern ConfigMap and the MaaS/database secrets
+      before applying, and have a cluster administrator grant the agent
+      ServiceAccount the system:auth-delegator role (cluster-scoped, kept out
+      of this template on purpose).
+parameters:
+  - name: NS
+    required: true
+    description: Target namespace (must match the -n passed to oc apply)
+  - name: APP_NAME
+    value: autorag-inference
+    description: Name prefix for all created resources
+  - name: IMAGE
+    value: quay.io/opendatahub/odh-autorag-inference:odh-stable
+    description: Inference image reference (tag or digest)
+  - name: CONFIG_NAME
+    value: autorag-inference-config
+    description: ConfigMap holding the pattern's agent_config.json (key agent_config.json)
+objects:
+  - apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: ${APP_NAME}
+  - apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: ${APP_NAME}-caller
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: ${APP_NAME}-secret-reader
+      namespace: ${NS}
+    rules:
+      - apiGroups: [""]
+        resources: ["secrets"]
+        verbs: ["get"]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: ${APP_NAME}-secret-reader
+      namespace: ${NS}
+    subjects:
+      - kind: ServiceAccount
+        name: ${APP_NAME}
+        namespace: ${NS}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: ${APP_NAME}-secret-reader
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: ${APP_NAME}-reviewer-token
+      annotations:
+        kubernetes.io/service-account.name: ${APP_NAME}
+    type: kubernetes.io/service-account-token
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: ${APP_NAME}
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app: ${APP_NAME}
+      template:
+        metadata:
+          labels:
+            app: ${APP_NAME}
+        spec:
+          serviceAccountName: ${APP_NAME}
+          securityContext:
+            runAsNonRoot: true
+          containers:
+            - name: ${APP_NAME}
+              image: ${IMAGE}
+              imagePullPolicy: Always
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              ports:
+                - containerPort: 8080
+                  protocol: TCP
+              env:
+                - name: K8S_API_URL
+                  value: "https://kubernetes.default.svc"
+                - name: K8S_REVIEWER_TOKEN
+                  valueFrom:
+                    secretKeyRef: {name: "${APP_NAME}-reviewer-token", key: token}
+                - name: ALLOWED_SA_USERNAME
+                  value: "system:serviceaccount:${NS}:${APP_NAME}-caller"
+              resources:
+                requests: {memory: "1Gi", cpu: "500m"}
+                limits: {memory: "2Gi", cpu: "2"}
+              startupProbe:
+                httpGet: {path: /health, port: 8080}
+                periodSeconds: 10
+                failureThreshold: 36
+              readinessProbe:
+                httpGet: {path: /health, port: 8080}
+                periodSeconds: 15
+              livenessProbe:
+                httpGet: {path: /health, port: 8080}
+                periodSeconds: 30
+              volumeMounts:
+                - name: pattern-config
+                  mountPath: /opt/app-root/inference/agent_config.json
+                  subPath: agent_config.json
+                  readOnly: true
+          volumes:
+            - name: pattern-config
+              configMap:
+                name: ${CONFIG_NAME}
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: ${APP_NAME}
+    spec:
+      selector:
+        app: ${APP_NAME}
+      ports:
+        - port: 8080
+          targetPort: 8080
+  - apiVersion: route.openshift.io/v1
+    kind: Route
+    metadata:
+      name: ${APP_NAME}
+      annotations:
+        haproxy.router.openshift.io/timeout: 120s
+    spec:
+      to:
+        kind: Service
+        name: ${APP_NAME}
+      port:
+        targetPort: 8080
+      tls:
+        termination: edge
+        insecureEdgeTerminationPolicy: Redirect
