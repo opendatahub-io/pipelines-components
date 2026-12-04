@@ -1,3 +1,5 @@
+from typing import Optional
+
 from kfp import dsl
 from kfp.kubernetes import use_secret_as_env
 from kfp_components.components.data_processing.autorag.documents_discovery import (
@@ -20,6 +22,11 @@ from kfp_components.components.training.autorag.search_space_preparation.compone
     search_space_preparation,
 )
 from kfp_components.components.training.autorag.shared.database_connection import SECRET_KEY_TO_ENV
+from kfp_components.components.training.autorag.shared.model_tasks import (
+    MAAS_SECRET_KEYS,
+    mount_direct_model,
+    validate_optimization_models,
+)
 
 MAX_CPUS = "32"
 MAX_MEMORY = "64Gi"
@@ -34,12 +41,6 @@ S3_SECRET_ENV_KEYS = {
 
 # Template name; Neo4j uses the -graph variant.
 PIPELINE_NAME = "documents-rag-optimization-pipeline"
-
-# Inference credentials exposed by the MaaS secret.
-MAAS_SECRET_KEYS = {
-    "MAAS_BASE_URL": "MAAS_BASE_URL",
-    "MAAS_API_KEY": "MAAS_API_KEY",
-}
 
 
 @dsl.pipeline(
@@ -57,15 +58,17 @@ def documents_rag_optimization_pipeline(
     test_data_key: str,
     input_data_secret_name: str,
     input_data_bucket_name: str,
-    maas_secret_name: str,
     db_secret_name: str,
-    embedding_models: list[str],
-    generation_models: list[str],
+    maas_secret_name: str = "",
+    embedding_models: Optional[list[str]] = None,
+    generation_models: Optional[list[str]] = None,
     input_data_keys: list[str] = [],
     optimization_metric: str = "overall_score",
     optimization_max_rag_patterns: int = 5,
     preset: str = "speed",
     db_provider: str = "",
+    embedding_model_secret_name: str = "",
+    generation_model_secret_name: str = "",
     gpu_acceleration: bool = False,
 ):
     """Automated system for building and optimizing Retrieval-Augmented Generation (RAG) applications.
@@ -76,7 +79,7 @@ def documents_rag_optimization_pipeline(
     engine to systematically explore RAG configurations and identify the best performing parameter
     settings based on an upfront-specified quality metric.
 
-    The system integrates with MaaS (Models-as-a-Service) for inference and a vector database
+    The system integrates with MaaS (Models-as-a-Service) or direct OpenAI-compatible endpoints and a vector database
     (Milvus, PGVector, or Neo4j) for retrieval, producing optimized RAG patterns as artifacts that can
     be deployed and used for production RAG applications. Each optimized pattern contains a
     ``pattern.json`` (with deployment settings), executable notebooks, and evaluation results.
@@ -93,17 +96,16 @@ def documents_rag_optimization_pipeline(
             AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_ENDPOINT.
             AWS_DEFAULT_REGION is optional.
         input_data_bucket_name: S3 (or compatible) bucket name for the input documents.
-        maas_secret_name: Name of the Kubernetes secret for the MaaS inference connection.
-            The secret must define: MAAS_BASE_URL, MAAS_API_KEY.
+        maas_secret_name: Name of the MaaS Secret (MAAS_BASE_URL, MAAS_API_KEY).
+            Leave empty for direct mode.
         db_secret_name: Name of the database configuration secret. Set ``db_provider``
             for DCH or shared PostgreSQL keys. Existing ``MILVUS_*``,
             ``PGVECTOR_*``, and ``NEO4J_*`` secrets remain supported.
-        embedding_models: List of embedding model identifiers to use in the search space.
-            Required: MaaS exposes no metadata to distinguish model types, so embedding
-            models can no longer be inferred and must be declared explicitly.
-        generation_models: List of foundation/generation model identifiers to use in the
-            search space. Required: MaaS exposes no metadata to distinguish model types, so
-            generation models can no longer be inferred and must be declared explicitly.
+        embedding_models: Embedding candidate IDs required for MaaS. Omit or pass an empty list for direct mode.
+        generation_models: Generation candidate IDs required for MaaS. Omit or pass an empty list for direct mode.
+        embedding_model_secret_name: Direct embedding Secret with OPENAI_BASE_URL,
+            OPENAI_MODEL and optional OPENAI_API_KEY.
+        generation_model_secret_name: Direct generation Secret with the same fields.
         input_data_keys: Up to ten object-key prefixes for input documents in the input
             data bucket. Every location is discovered and merged into one deduplicated corpus.
         optimization_metric: Quality metric used to rank RAG patterns. Use an
@@ -135,7 +137,20 @@ def documents_rag_optimization_pipeline(
         optimizer evaluates it*, so the experiment fills in live during the run. When
         MLflow is not enabled, the pipeline behaves exactly as before.
     """
+    validated_models = validate_optimization_models(
+        maas_secret_name=maas_secret_name,
+        embedding_model_secret_name=embedding_model_secret_name,
+        generation_model_secret_name=generation_model_secret_name,
+        embedding_models=embedding_models,
+        generation_models=generation_models,
+    )
+    validated_models.set_caching_options(False)
+    validated_models.set_cpu_request("0.5").set_memory_request("512Mi").set_cpu_limit("1").set_memory_limit("1Gi")
+    model_mode = validated_models.outputs["mode"]
+
     component_stage_map_task = publish_component_stage_map(
+        model_mode=model_mode,
+        gpu_acceleration=gpu_acceleration,
         db_provider=db_provider,
         pipeline_id=PIPELINE_NAME,
         run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER,
@@ -158,97 +173,114 @@ def documents_rag_optimization_pipeline(
         MAX_MEMORY
     )
 
-    search_space_preparation_task = search_space_preparation(
-        db_provider=db_provider,
-        test_data=documents_discovery_task.outputs["test_data"],
-        embedding_models=embedding_models,
-        generation_models=generation_models,
-        preset=preset,
+    def prepare(**model_inputs):
+        task = search_space_preparation(
+            db_provider=db_provider,
+            test_data=documents_discovery_task.outputs["test_data"],
+            preset=preset,
+            **model_inputs,
+        )
+        task.set_caching_options(False)
+        task.set_cpu_request("2").set_memory_request("8Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(MAX_MEMORY)
+        use_secret_as_env(task, db_secret_name, SECRET_KEY_TO_ENV, optional=True)
+        return task
+
+    with dsl.If(model_mode == "maas", name="prepare-search-space-with-maas"):
+        maas_preparation = prepare(
+            maas_secret_name=maas_secret_name,
+            embedding_models=validated_models.outputs["embedding_models"],
+            generation_models=validated_models.outputs["generation_models"],
+        )
+        use_secret_as_env(maas_preparation, maas_secret_name, MAAS_SECRET_KEYS)
+    with dsl.Else(name="prepare-search-space-with-direct-models"):
+        direct_preparation = prepare(
+            embedding_model_secret_name=embedding_model_secret_name,
+            generation_model_secret_name=generation_model_secret_name,
+        )
+        mount_direct_model(direct_preparation, "embedding", embedding_model_secret_name)
+        mount_direct_model(direct_preparation, "generation", generation_model_secret_name)
+
+    ocr_lang = dsl.OneOf(maas_preparation.outputs["detected_ocr_lang"], direct_preparation.outputs["detected_ocr_lang"])
+    search_space_report = dsl.OneOf(
+        maas_preparation.outputs["search_space_report"], direct_preparation.outputs["search_space_report"]
     )
+    model_bindings = dsl.OneOf(maas_preparation.outputs["model_bindings"], direct_preparation.outputs["model_bindings"])
 
-    search_space_preparation_task.set_caching_options(False)
-    search_space_preparation_task.set_cpu_request("2").set_memory_request("8Gi").set_cpu_limit(
-        MAX_CPUS
-    ).set_memory_limit(MAX_MEMORY)
-
-    # ocr_lang comes from search space preparation; gating extraction behind it fails
-    # misconfigured models before any heavy document processing starts.
-    with dsl.If(gpu_acceleration == True, name="gpu-extraction"):  # noqa: E712
-        gpu_extraction_task = text_extraction(
+    # Consuming the detected language orders extraction after model preparation.
+    def extract(*, use_gpu):
+        task = text_extraction(
             documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
             preset=preset,
-            gpu_acceleration=True,
-            ocr_lang=search_space_preparation_task.outputs["detected_ocr_lang"],
+            gpu_acceleration=use_gpu,
+            ocr_lang=ocr_lang,
         )
-        gpu_extraction_task.set_caching_options(False)
-        gpu_extraction_task.set_cpu_request("4").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
-            MAX_MEMORY
-        )
-        use_secret_as_env(gpu_extraction_task, input_data_secret_name, S3_SECRET_ENV_KEYS, optional=True)
+        task.set_caching_options(False)
+        task.set_cpu_request("4").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(MAX_MEMORY)
+        use_secret_as_env(task, input_data_secret_name, S3_SECRET_ENV_KEYS, optional=True)
+        for name, value in EXTRACTION_THREAD_LIMITS.items():
+            task.set_env_variable(name, value)
+        return task
+
+    # Declare CPU extraction first to preserve its existing Dashboard task ID.
+    with dsl.If(gpu_acceleration == False, name="cpu-extraction"):  # noqa: E712
+        cpu_extraction_task = extract(use_gpu=False)
+    with dsl.Else(name="gpu-extraction"):
+        gpu_extraction_task = extract(use_gpu=True)
         gpu_extraction_task.set_accelerator_type(GPU_RESOURCE).set_accelerator_limit(1)
 
-    with dsl.Else(name="cpu-extraction"):
-        cpu_extraction_task = text_extraction(
-            documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
-            preset=preset,
-            gpu_acceleration=False,
-            ocr_lang=search_space_preparation_task.outputs["detected_ocr_lang"],
-        )
-        cpu_extraction_task.set_caching_options(False)
-        cpu_extraction_task.set_cpu_request("4").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
-            MAX_MEMORY
-        )
-        use_secret_as_env(cpu_extraction_task, input_data_secret_name, S3_SECRET_ENV_KEYS, optional=True)
-
-    for name, value in EXTRACTION_THREAD_LIMITS.items():
-        cpu_extraction_task.set_env_variable(name, value)
-        gpu_extraction_task.set_env_variable(name, value)
-
     extracted_text = dsl.OneOf(
-        gpu_extraction_task.outputs["extracted_text"], cpu_extraction_task.outputs["extracted_text"]
+        cpu_extraction_task.outputs["extracted_text"], gpu_extraction_task.outputs["extracted_text"]
     )
 
-    models_pre_selector_task = models_pre_selector(
-        search_space_report=search_space_preparation_task.outputs["search_space_report"],
-        extracted_text=extracted_text,
-        test_data=documents_discovery_task.outputs["test_data"],
-        preset=preset,
-    )
+    def optimize(report, **model_inputs):
+        task = rag_templates_optimization(
+            db_provider=db_provider,
+            extracted_text=extracted_text,
+            test_data=documents_discovery_task.outputs["test_data"],
+            search_space_mps_report=report,
+            model_bindings=model_bindings,
+            db_secret_name=db_secret_name,
+            input_data_secret_name=input_data_secret_name,
+            input_data_bucket_name=input_data_bucket_name,
+            optimization_settings={
+                "metric": optimization_metric,
+                "max_number_of_rag_patterns": optimization_max_rag_patterns,
+            },
+            test_data_key=test_data_key,
+            input_data_keys=input_data_keys,
+            preset=preset,
+            gpu_acceleration=gpu_acceleration,
+            pipeline_name=PIPELINE_NAME,
+            run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER,
+            run_name=dsl.PIPELINE_JOB_NAME_PLACEHOLDER,
+            **model_inputs,
+        )
+        task.set_env_variable("RELATED_IMAGE_ODH_AUTORAG_IMAGE", task.container_spec.image)
+        task.set_caching_options(False)
+        task.set_cpu_request("4").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(MAX_MEMORY)
+        use_secret_as_env(task, db_secret_name, SECRET_KEY_TO_ENV, optional=True)
+        return task
 
-    models_pre_selector_task.set_caching_options(False)
-    models_pre_selector_task.set_cpu_request("2").set_memory_request("8Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
-        MAX_MEMORY
-    )
-
-    rag_optimization_task = rag_templates_optimization(
-        db_provider=db_provider,
-        extracted_text=extracted_text,
-        test_data=documents_discovery_task.outputs["test_data"],
-        search_space_mps_report=models_pre_selector_task.outputs["search_space_mps_report"],
-        maas_secret_name=maas_secret_name,
-        db_secret_name=db_secret_name,
-        input_data_secret_name=input_data_secret_name,
-        input_data_bucket_name=input_data_bucket_name,
-        optimization_settings={
-            "metric": optimization_metric,
-            "max_number_of_rag_patterns": optimization_max_rag_patterns,
-        },
-        test_data_key=test_data_key,
-        input_data_keys=input_data_keys,
-        preset=preset,
-        gpu_acceleration=gpu_acceleration,
-        pipeline_name=PIPELINE_NAME,
-        run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER,
-        run_name=dsl.PIPELINE_JOB_NAME_PLACEHOLDER,
-    )
-
-    rag_optimization_task.set_env_variable(
-        "RELATED_IMAGE_ODH_AUTORAG_IMAGE", rag_optimization_task.container_spec.image
-    )
-    rag_optimization_task.set_caching_options(False)
-    rag_optimization_task.set_cpu_request("4").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
-        MAX_MEMORY
-    )
+    with dsl.If(model_mode == "maas", name="optimize-with-maas"):
+        pre_selector = models_pre_selector(
+            search_space_report=search_space_report,
+            extracted_text=extracted_text,
+            test_data=documents_discovery_task.outputs["test_data"],
+            preset=preset,
+        )
+        pre_selector.set_caching_options(False)
+        pre_selector.set_cpu_request("2").set_memory_request("8Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(MAX_MEMORY)
+        use_secret_as_env(pre_selector, maas_secret_name, MAAS_SECRET_KEYS)
+        task = optimize(pre_selector.outputs["search_space_mps_report"], maas_secret_name=maas_secret_name)
+        use_secret_as_env(task, maas_secret_name, MAAS_SECRET_KEYS)
+    with dsl.Else(name="optimize-with-direct-models"):
+        task = optimize(
+            search_space_report,
+            embedding_model_secret_name=embedding_model_secret_name,
+            generation_model_secret_name=generation_model_secret_name,
+        )
+        mount_direct_model(task, "embedding", embedding_model_secret_name)
+        mount_direct_model(task, "generation", generation_model_secret_name)
 
     # Object storage credentials for document discovery and text extraction.
     use_secret_as_env(
@@ -274,12 +306,6 @@ def documents_rag_optimization_pipeline(
         optional=True,
     )
 
-    use_secret_as_env(search_space_preparation_task, maas_secret_name, MAAS_SECRET_KEYS)
-    use_secret_as_env(models_pre_selector_task, maas_secret_name, MAAS_SECRET_KEYS)
-    use_secret_as_env(rag_optimization_task, maas_secret_name, MAAS_SECRET_KEYS)
-
-    use_secret_as_env(search_space_preparation_task, db_secret_name, SECRET_KEY_TO_ENV, optional=True)
-    use_secret_as_env(rag_optimization_task, db_secret_name, SECRET_KEY_TO_ENV, optional=True)
     use_secret_as_env(
         component_stage_map_task,
         db_secret_name,

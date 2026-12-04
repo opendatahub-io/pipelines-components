@@ -31,6 +31,8 @@ def agent_module(monkeypatch, mocker):
         language_name="English",
         embedding_model_id="embedding-model",
         embedding_dimension=768,
+        embedding_context_length=None,
+        model_mode="maas",
         collection_name="test-collection",
         provider_type="milvus",
         retrieval_method="simple",

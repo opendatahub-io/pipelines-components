@@ -16,7 +16,8 @@ from ..pipeline import documents_indexing_pipeline
 _EXPECTED_ROOT_DAG_TASK_IDS = (
     "documents-discovery",
     "condition-branches-1",
-    "documents-indexing",
+    "condition-branches-4",
+    "validate-indexing-models",
 )
 
 
@@ -79,7 +80,11 @@ class TestDocumentsIndexingPipelineUnit:
             spec = load_pipeline_spec_document(Path(tmp_path))
             tasks = spec["root"]["dag"]["tasks"]
             assert tasks["condition-branches-1"]["dependentTasks"] == ["documents-discovery"]
-            assert tasks["documents-indexing"]["dependentTasks"] == ["condition-branches-1"]
+            assert tasks["documents-discovery"]["dependentTasks"] == ["validate-indexing-models"]
+            assert set(tasks["condition-branches-4"]["dependentTasks"]) == {
+                "condition-branches-1",
+                "validate-indexing-models",
+            }
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 
@@ -141,11 +146,15 @@ class TestDocumentsIndexingPipelineUnit:
         spec = load_pipeline_spec_document(tmp_file)
         root_inputs = spec["root"]["inputDefinitions"]["parameters"]
         component_inputs = spec["components"]["comp-documents-indexing"]["inputDefinitions"]["parameters"]
-        task_inputs = spec["root"]["dag"]["tasks"]["documents-indexing"]["inputs"]["parameters"]
+        task_inputs = spec["components"]["comp-condition-6"]["dag"]["tasks"]["documents-indexing-2"]["inputs"][
+            "parameters"
+        ]
 
         assert root_inputs["graph_extraction_config"]["parameterType"] == "STRUCT"
         assert component_inputs["graph_extraction_config"]["parameterType"] == "STRUCT"
-        assert task_inputs["graph_extraction_config"] == {"componentInputParameter": "graph_extraction_config"}
+        assert task_inputs["graph_extraction_config"] == {
+            "componentInputParameter": "pipelinechannel--validate-indexing-models-graph_extraction_config"
+        }
         for inputs in (root_inputs, component_inputs, task_inputs):
             assert "kg_extraction_config" not in inputs
 
@@ -240,15 +249,15 @@ def test_indexing_receives_provider_and_shared_database_secret(tmp_path):
     assert spec["root"]["inputDefinitions"]["parameters"]["db_provider"]["defaultValue"] == ""
     assert spec["root"]["inputDefinitions"]["parameters"]["db_provider"]["isOptional"] is True
     assert "provider" not in spec["root"]["inputDefinitions"]["parameters"]
-    task = spec["root"]["dag"]["tasks"]["documents-indexing"]
-    assert task["inputs"]["parameters"]["db_provider"] == {"componentInputParameter": "db_provider"}
+    task = spec["components"]["comp-condition-5"]["dag"]["tasks"]["documents-indexing"]
+    assert task["inputs"]["parameters"]["db_provider"] == {"componentInputParameter": "pipelinechannel--db_provider"}
     component = spec["components"][task["componentRef"]["name"]]
     provider_input = component["inputDefinitions"]["parameters"]["db_provider"]
     assert provider_input["isOptional"] is True
     assert provider_input["defaultValue"] == ""
     content = path.read_text()
     for env in ("AUTORAG_DB_URI", "AUTORAG_DB_password", "AUTORAG_DB_ca_crt", "AUTORAG_DB_schema"):
-        assert content.count(f"envVar: {env}\n") == 1
+        assert content.count(f"envVar: {env}\n") == 4
 
 
 def test_native_thread_limits_apply_only_to_extraction(tmp_path):
@@ -271,3 +280,72 @@ def test_native_thread_limits_apply_only_to_extraction(tmp_path):
             assert expected.items() <= environment.items()
         else:
             assert not expected.keys() & environment.keys()
+
+
+def test_indexing_branch_secret_contract(tmp_path):
+    """Each model branch consumes the selected extraction and mounts only its own Secrets."""
+    import yaml
+
+    path = tmp_path / "indexing.yaml"
+    compiler.Compiler().compile(documents_indexing_pipeline, str(path))
+    spec, platform = list(yaml.safe_load_all(path.read_text()))
+    group = spec["components"]["comp-condition-branches-4"]
+    branches = group["dag"]["tasks"].values()
+    maas, graph, vector = (task["triggerPolicy"]["condition"] for task in branches)
+    assert maas.endswith("== 'maas'")
+    assert graph.startswith(f"!({maas}) && ") and graph.endswith("== 'direct-graph'")
+    assert vector == f"!({maas}) && !({graph.split(' && ')[1]})"
+    root_params = spec["root"]["inputDefinitions"]["parameters"]
+    validation = spec["components"]["comp-validate-indexing-models"]
+    for name, parameter_type in (
+        ("input_data_keys", "LIST"),
+        ("embedding_params", "STRUCT"),
+        ("foundation_model_params", "STRUCT"),
+        ("graph_extraction_config", "STRUCT"),
+    ):
+        param = root_params[name]
+        assert param["isOptional"] and "defaultValue" not in param
+        assert param["parameterType"] == parameter_type
+        assert validation["inputDefinitions"]["parameters"][name]["isOptional"]
+        assert validation["outputDefinitions"]["parameters"][name]["parameterType"] == parameter_type
+
+    indexing_inputs = spec["root"]["dag"]["tasks"]["condition-branches-4"]["inputs"]
+    branch_inputs = indexing_inputs["parameters"]
+    for name in (
+        "embedding_params",
+        "foundation_model_params",
+        "graph_extraction_config",
+        "model_connections",
+        "report_context",
+    ):
+        assert branch_inputs[f"pipelinechannel--validate-indexing-models-{name}"]["taskOutputParameter"] == {
+            "producerTask": "validate-indexing-models",
+            "outputParameterKey": name,
+        }
+
+    executors = platform["platforms"]["kubernetes"]["deploymentSpec"]["executors"]
+    (extracted_text_input,) = indexing_inputs["artifacts"]
+    assert indexing_inputs["artifacts"][extracted_text_input]["taskOutputArtifact"]["producerTask"] == (
+        "condition-branches-1"
+    )
+    for component, task, roles in (
+        ("comp-condition-5", "documents-indexing", ()),
+        ("comp-condition-6", "documents-indexing-2", ("EMBEDDING", "GENERATION")),
+        ("comp-condition-7", "documents-indexing-3", ("EMBEDDING",)),
+    ):
+        task_inputs = spec["components"][component]["dag"]["tasks"][task]["inputs"]
+        assert task_inputs["artifacts"]["extracted_text"] == {"componentInputArtifact": extracted_text_input}
+        env = {
+            item["envVar"]: mount["optional"]
+            for mount in executors[f"exec-{task}"]["secretAsEnv"]
+            for item in mount["keyToEnv"]
+            if "OPENAI" in item["envVar"] or "MAAS" in item["envVar"]
+        }
+        if roles:
+            assert env == {
+                f"{role}_OPENAI_{field}": field == "API_KEY"
+                for role in roles
+                for field in ("BASE_URL", "MODEL", "API_KEY")
+            }
+        else:
+            assert env == {"MAAS_BASE_URL": False, "MAAS_API_KEY": False}

@@ -779,3 +779,32 @@ def test_dch_postgres_indexes_using_pgvector(tmp_path):
     mocks["get_vector_store_config"].assert_called_once_with("pgvector")
     settings = json.loads(Path(report.path).read_text())["settings"]
     assert settings["store_binding"]["provider_type"] == "pgvector"
+
+
+def test_direct_indexing_binding_mismatch_stops_before_database_access(tmp_path, monkeypatch):
+    """Settings from a different endpoint cannot open or write a collection."""
+    from kfp_components.components.training.autorag.shared import direct_models
+
+    modules, mocks = _make_ai4rag_mocks()
+    modules["ai4rag.utils.network"] = _make_module_mock(ensure_safe_url=mock.Mock())
+    monkeypatch.setenv("MILVUS_URI", "https://milvus.example")
+    monkeypatch.setenv("EMBEDDING_OPENAI_BASE_URL", "https://different.example/path/v1")
+    monkeypatch.setenv("EMBEDDING_OPENAI_MODEL", "embed-v1")
+    monkeypatch.setattr(direct_models, "_direct_tls_context", mock.Mock())
+    with pytest.raises(ValueError, match="EMBEDDING_OPENAI_BASE_URL does not match"):
+        _call_component(
+            tmp_path,
+            modules,
+            mocks,
+            filenames=["a.json"],
+            model_connections={
+                "embedding": {
+                    "type": "direct",
+                    "secret_name": "embedding",
+                    "base_url": "https://expected.example/v1",
+                },
+            },
+        )
+    mocks["create_maas_client"].assert_not_called()
+    mocks["OpenAIEmbeddingModel"].assert_not_called()
+    mocks["get_vector_store"].assert_not_called()

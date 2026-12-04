@@ -337,6 +337,32 @@ class TestMlflowPatternLogger:
         assert parent["tags"]["run_type"] == "pipeline"
         assert parent["tags"]["kfp_run_name"] == "job-x"
 
+    def test_logs_direct_candidate_and_winner_bindings(self, logger_and_mlflow, monkeypatch):
+        """Track model provenance without reading keys from the runtime environment."""
+        run_logger, fake = logger_and_mlflow
+        settings = {
+            role: {
+                "model_id": "shared-model-id",
+                "binding": {"type": "direct", "base_url": f"https://example.org/{role}/v1", "secret_name": role},
+            }
+            for role in ("embedding", "generation")
+        }
+        bindings = {
+            "type": "direct",
+            **{role: {**model["binding"], "model_ids": [model["model_id"]]} for role, model in settings.items()},
+        }
+        for role in settings:
+            bindings[role].pop("type")
+            monkeypatch.setenv(f"{role.upper()}_OPENAI_API_KEY", "test-model-credential")
+        run_logger.log_header(model_bindings=bindings)
+        run_logger.log_winning_models(settings)
+        recorded = fake.runs["parent-run-1"]["params"]
+        assert json.loads(recorded["model_bindings"]) == bindings
+        assert json.loads(recorded["winning_model_bindings"]) == {
+            role: {**model["binding"], "model_id": model["model_id"]} for role, model in settings.items()
+        }
+        assert "test-model-credential" not in json.dumps(recorded)
+
     def test_log_header_avoids_duplicate_kfp_tags_owned_by_platform(self, logger_and_mlflow):
         """Platform KFP identity tags suppress AutoRAG's legacy duplicate tags."""
         run_logger, fake = logger_and_mlflow
