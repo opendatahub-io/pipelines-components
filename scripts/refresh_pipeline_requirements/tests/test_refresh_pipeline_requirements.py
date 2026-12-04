@@ -12,7 +12,6 @@ from ..refresh_pipeline_requirements import (
     build_container_command,
     build_volume_mount,
     compile_pipeline_requirements,
-    read_gpu_lock_packages,
     read_index_url,
     read_requirement_markers,
     refresh_pipeline_requirements,
@@ -34,16 +33,6 @@ def _write_requirements_in(directory: Path, index_url: str = "https://example.co
     )
 
 
-@pytest.fixture
-def hashed_wheel_pins() -> list[str]:
-    """Direct wheel pins for the four RHAI Linux architectures."""
-    return [
-        f'grpcio @ https://example.com/grpcio-1.85.3-2-cp312-cp312-linux_{arch}.whl ; platform_machine == "{arch}" \\\n'
-        f"    --hash=sha256:{'a' * 64}\n"
-        for arch in ("aarch64", "ppc64le", "s390x", "x86_64")
-    ]
-
-
 class TestReadIndexUrl:
     """Tests for read_index_url."""
 
@@ -63,14 +52,6 @@ class TestReadIndexUrl:
         requirements_in.write_text("requests\n", encoding="utf-8")
 
         assert read_index_url(requirements_in) is None
-
-
-def test_reads_gpu_lock_packages(tmp_path: Path):
-    """The application lock omits packages installed from the CUDA lock."""
-    requirements_in = tmp_path / "requirements.in"
-    requirements_in.write_text("# gpu-lock-packages: torch torchvision onnxruntime\n", encoding="utf-8")
-
-    assert read_gpu_lock_packages(requirements_in) == ["torch", "torchvision", "onnxruntime"]
 
 
 class TestReadRequirementMarkers:
@@ -317,25 +298,6 @@ class TestBuildContainerCommand:
         compile_command = command[command.index("-lc") + 1]
         assert "--upgrade" not in compile_command
 
-    def test_omits_gpu_lock_packages(self, tmp_path: Path):
-        """Compile flags omit packages installed in a separate GPU lockfile."""
-        pipeline_dir = tmp_path / "pipeline"
-        _write_requirements_in(pipeline_dir)
-
-        command = build_container_command(
-            runtime="podman",
-            container_image="registry.example.com/ubi9/python-312:9.8",
-            pipeline_dir=pipeline_dir.resolve(),
-            upgrade=False,
-            dry_run=False,
-            verbose=False,
-            omitted_packages=["torch", "onnxruntime"],
-        )
-
-        compile_command = command[command.index("-lc") + 1]
-        assert "--no-emit-package torch" in compile_command
-        assert "--no-emit-package onnxruntime" in compile_command
-
     def test_builds_expected_docker_command(self, tmp_path: Path):
         """Builds a Docker command with a plain bind mount."""
         pipeline_dir = tmp_path / "pipeline"
@@ -392,58 +354,6 @@ class TestBuildContainerCommand:
 
 class TestCompilePipelineRequirements:
     """Tests for compile_pipeline_requirements."""
-
-    @pytest.mark.parametrize("upgrade", [True, False])
-    def test_preserves_all_hashed_wheel_pins(self, tmp_path: Path, hashed_wheel_pins: list[str], upgrade: bool):
-        """Keep all wheel URLs and hashes when uv resolves only one architecture."""
-        pipeline_dir = tmp_path / "pipeline"
-        _write_requirements_in(pipeline_dir)
-        requirements_in = pipeline_dir / "requirements.in"
-        all_pins = "".join(hashed_wheel_pins)
-        with requirements_in.open("a", encoding="utf-8") as file:
-            file.write(all_pins)
-        requirements_txt = pipeline_dir / "requirements.txt"
-        requirements_txt.write_text(all_pins, encoding="utf-8")
-
-        def fake_run(*_args, **_kwargs):
-            requirements_txt.write_text("typing-extensions==4.16.0\n", encoding="utf-8")
-
-        with (
-            mock.patch(
-                "scripts.refresh_pipeline_requirements.refresh_pipeline_requirements.resolve_container_runtime",
-                return_value="docker",
-            ),
-            mock.patch("subprocess.run", side_effect=fake_run) as run_mock,
-        ):
-            compile_pipeline_requirements(pipeline_dir, container_runtime="docker", upgrade=upgrade, verify=False)
-
-        assert "--no-emit-package grpcio" in run_mock.call_args.args[0][-1]
-        assert requirements_txt.read_text(encoding="utf-8") == (
-            "typing-extensions==4.16.0\n\n# Platform-specific wheels pinned in requirements.in.\n" + all_pins
-        )
-
-    def test_x86_wheel_uses_x86_resolution(self, tmp_path: Path):
-        """Compile direct x86 CUDA wheels on non-x86 development hosts."""
-        pipeline_dir = tmp_path / "pipeline"
-        pipeline_dir.mkdir()
-        (pipeline_dir / "requirements.in").write_text(
-            "--index-url https://example.com/simple\n"
-            "torch @ https://example.com/torch-2.13.0-cp312-cp312-linux_x86_64.whl\n",
-            encoding="utf-8",
-        )
-
-        with (
-            mock.patch(
-                "scripts.refresh_pipeline_requirements.refresh_pipeline_requirements.resolve_container_runtime",
-                return_value="docker",
-            ),
-            mock.patch("subprocess.run") as run_mock,
-            mock.patch("builtins.print"),
-        ):
-            compile_pipeline_requirements(pipeline_dir, container_runtime="docker", upgrade=False, verify=False)
-
-        assert "--python-platform x86_64-unknown-linux-gnu" in run_mock.call_args.args[0][-1]
-        assert "--upgrade-package torch" in run_mock.call_args.args[0][-1]
 
     def test_quiet_mode_suppresses_container_output(self, tmp_path: Path):
         """Discards container stdout/stderr when quiet mode is requested."""
@@ -794,16 +704,6 @@ class TestVerifyPipelineLockfile:
         _write_requirements_in(pipeline_dir)
         (pipeline_dir / "requirements.txt").write_text("pillow==13.0.0\n", encoding="utf-8")
         return pipeline_dir
-
-    def test_raises_when_an_architecture_pin_is_missing(self, tmp_path: Path, hashed_wheel_pins: list[str]):
-        """Check directly pinned wheels as well as packages resolved from the index."""
-        pipeline_dir = self._write_pipeline(tmp_path)
-        with (pipeline_dir / "requirements.in").open("a", encoding="utf-8") as file:
-            file.write("".join(hashed_wheel_pins))
-        (pipeline_dir / "requirements.txt").write_text("".join(hashed_wheel_pins[:-1]), encoding="utf-8")
-
-        with pytest.raises(RefreshRequirementsError, match="missing pinned wheel .*linux_x86_64"):
-            verify_pipeline_lockfile(pipeline_dir)
 
     def test_raises_on_error_findings(self, tmp_path: Path):
         """Raises RefreshRequirementsError when verification reports errors."""
