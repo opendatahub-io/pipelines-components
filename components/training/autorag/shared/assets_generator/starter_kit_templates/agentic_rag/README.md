@@ -104,6 +104,8 @@ downstream RHOAI CLI; an upstream 0.0.99 gateway needs migration by its administ
 
 `make deploy-openshell` creates and configures the sandbox, starts the agent,
 and exposes it through an OpenShift route.
+It also annotates the Sandbox with `opendatahub.io/agent-framework=langchain`
+so Agent Ops reports the agent framework.
 It checks gateway connectivity before replacing an existing sandbox. The generated
 agent startup enables a local CONNECT proxy for Milvus gRPC and native database
 connections under OpenShell's egress policies.

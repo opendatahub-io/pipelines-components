@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import warnings
 import zipfile
 from pathlib import Path
@@ -69,9 +70,10 @@ def digest(content):
 
     text = content.decode().replace(__version__, "<AI4RAG_VERSION>")
     text = text.replace("pipelines-components/scripts/setup-openshell-gateway.sh", "scripts/setup-openshell-gateway.sh")
-    text = text.replace(
-        " Use\n  [scripts/setup-openshell-gateway.sh](https://github.com/kubeflow/pipelines-components/blob/main/scripts/setup-openshell-gateway.sh).",
+    text = re.sub(
+        r" Use\n\s*\[scripts/setup-openshell-gateway\.sh\]\(https://github\.com/[^)]+\)\.",
         "",
+        text,
     )
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -129,5 +131,5 @@ def test_version_is_from_ai4rag(tmp_path):
     data = pattern("milvus", "agentic_rag", True)
     assert create_placeholder_mapping(data)["AI4RAG_VERSION"] == __version__
     with zipfile.ZipFile(generator.generate_starter_kit(data, tmp_path)) as archive:
-        assert f"ai4rag>={__version__}" in archive.read("starter_kit/pyproject.toml").decode()
+        assert f"ai4rag=={__version__}" in archive.read("starter_kit/pyproject.toml").decode()
         assert not any("setup-openshell-gateway" in name for name in archive.namelist())
