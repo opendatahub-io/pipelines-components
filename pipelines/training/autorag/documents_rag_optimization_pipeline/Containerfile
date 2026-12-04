@@ -2,6 +2,10 @@
 
 ARG DOCLING_OGX_MODELCAR="registry.redhat.io/rhai/modelcar-redhatai-ogx-distribution:3.0@sha256:63f710736cbd083ffeeb8bd90686727c63cc5ab8be373dcf1b202a5411909d77"
 ARG WHISPER_MODELCAR="registry.redhat.io/rhai/modelcar-redhatai-whisper-tiny:3.0"
+# Defaults to the CUDA base used by the amd64/arm64 (GPU) builds. The ppc64le
+# and s390x builds must pass the CPU base
+# (quay.io/aipcc/base-images/cpu-torch2.15-el9.8) or an arch-selecting alias
+# manifest, because the CUDA base image has no ppc64le/s390x manifests.
 ARG BASE_IMAGE=quay.io/aipcc/base-images/cuda13.0-torch2.15-el9.8:1795750037
 
 FROM ${DOCLING_OGX_MODELCAR} AS docling-ogx-modelcar
@@ -23,17 +27,33 @@ RUN pip install --no-cache-dir --no-deps /tmp/kfp_components-*.whl
 COPY pipelines/training/autorag/documents_rag_optimization_pipeline/requirements*.txt /tmp/
 
 ## TODO: Ensure build isolation
-# Install the CUDA wheels before the AutoRAG stack.
-# The application lock omits CPU replacements for these packages, and --no-deps
-# prevents pip from pulling them back in. The build worker has no GPU, so check
-# compiled CUDA support rather than torch.cuda.is_available().
-# ONNX Runtime 1.25 comes from a different RHAI index, so it has its own
-# lockfile. Both GPU lockfiles use version pins, not direct URLs, so Hermeto's
-# prefetched wheels are used in the network-isolated (hermetic) build step.
-RUN pip install --no-cache-dir --no-deps -r /tmp/requirements-gpu.txt && \
-    pip install --no-cache-dir --no-deps -r /tmp/requirements-onnxruntime.txt && \
-    pip install --no-cache-dir --no-deps -r /tmp/requirements.txt && \
-    python -c 'import torch, torchvision, onnxruntime as ort; assert torch.__version__.startswith("2.15."), torch.__version__; assert torch.version.cuda == "13.0", torch.version.cuda; assert "CUDAExecutionProvider" in ort.get_available_providers(), ort.get_available_providers(); print(torch.__version__, torchvision.__version__, ort.get_available_providers())'
+# Select the ML stack by target architecture:
+#   * amd64 / arm64 -> CUDA wheels (requirements-gpu.txt and the ONNX Runtime
+#     1.25 lockfile). The application lock omits CUDA replacements for these
+#     packages, and --no-deps keeps pip from pulling them back in.
+#   * ppc64le / s390x -> CPU wheels (requirements-cpu.txt), because neither the
+#     CUDA base image nor the CUDA wheels are published for these arches.
+# ONNX Runtime 1.25 lives in a different RHAI index from Torch 2.15, so it has
+# its own lockfile. Every lockfile uses version pins, not direct URLs, so
+# Hermeto's prefetched wheels are used in the network-isolated (hermetic) step.
+# The build worker has no GPU, so the CUDA check inspects compiled support
+# rather than torch.cuda.is_available().
+ARG TARGETARCH
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      amd64|arm64) \
+        pip install --no-cache-dir --no-deps -r /tmp/requirements-gpu.txt; \
+        pip install --no-cache-dir --no-deps -r /tmp/requirements-onnxruntime.txt ;; \
+      ppc64le|s390x) \
+        pip install --no-cache-dir --no-deps -r /tmp/requirements-cpu.txt ;; \
+      *) echo "Unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    pip install --no-cache-dir --no-deps -r /tmp/requirements.txt; \
+    if [ "${TARGETARCH}" = "amd64" ] || [ "${TARGETARCH}" = "arm64" ]; then \
+      python -c 'import torch, torchvision, onnxruntime as ort; assert torch.__version__.startswith("2.15."), torch.__version__; assert torch.version.cuda == "13.0", torch.version.cuda; assert "CUDAExecutionProvider" in ort.get_available_providers(), ort.get_available_providers(); print(torch.__version__, torchvision.__version__, ort.get_available_providers())'; \
+    else \
+      python -c 'import torch, torchvision, onnxruntime as ort; assert torch.__version__.startswith("2.15."), torch.__version__; assert torch.version.cuda is None, torch.version.cuda; print(torch.__version__, torchvision.__version__, ort.get_available_providers())'; \
+    fi
 RUN pip check
 
 # Docling models for offline text extraction (RHAI OGX modelcar). Its /models/docling/models/

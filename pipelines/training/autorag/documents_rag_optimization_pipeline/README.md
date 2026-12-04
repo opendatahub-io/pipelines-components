@@ -74,7 +74,7 @@ deployment settings), executable notebooks, and evaluation results.
 Both modes have limits of 32 CPUs and 64 GiB of host memory. GPU memory depends
 on the NVIDIA device assigned to the pod.
 
-### CUDA image build
+### Image build and multi-architecture support
 
 The training image uses the Red Hat CUDA 13.0 / PyTorch 2.15 base image.
 `requirements-gpu.txt` pins Torch, TorchVision, and Triton from the CUDA Torch
@@ -86,9 +86,27 @@ requirements file, so the two indexes use separate lockfiles.
 Both GPU lockfiles use version pins instead of direct URLs. Hermetic build steps
 have no network or DNS, and pip dereferences direct-URL requirements even with
 `--no-index`, so direct URLs bypass the Hermeto wheel cache. The Hermeto
-`prefetch-input` must list both GPU lockfiles with a `binary` filter; otherwise
-Hermeto prefetches sdists only. The CUDA base and GPU wheels are published only
-for Linux AMD64 and ARM64, so build this image only for those platforms.
+`prefetch-input` must list every lockfile (`requirements.txt`,
+`requirements-gpu.txt`, `requirements-onnxruntime.txt`, and
+`requirements-cpu.txt`) with a `binary` filter; otherwise Hermeto prefetches
+sdists only.
+
+The CUDA base image and the CUDA Torch / ONNX Runtime GPU wheels are published
+only for Linux AMD64 and ARM64, so those architectures use the CUDA stack. The
+ppc64le and s390x builds use the CPU base image
+(`quay.io/aipcc/base-images/cpu-torch2.15-el9.8`) and `requirements-cpu.txt`,
+which pins the CPU Torch 2.15 / TorchVision 0.29 wheels plus CPU ONNX Runtime
+1.25.1. torch's CPU wheels do not depend on Triton, so s390x (which has no
+Triton wheel) is covered. The Containerfile selects the stack with
+`ARG TARGETARCH` and only asserts CUDA support on AMD64/ARM64.
+
+The CUDA base image has no ppc64le/s390x manifests, and the Konflux
+`multi-arch-container-build` pipeline applies one `build-args` list to every
+platform, so the base image cannot be switched per architecture with a static
+`--build-arg`. Build all four architectures by either publishing an
+architecture-selecting alias manifest (CUDA for AMD64/ARM64, CPU for
+ppc64le/s390x) and pointing `BASE_IMAGE` at it, or by running the GPU
+(AMD64/ARM64) and CPU (ppc64le/s390x) builds as separate PipelineRuns.
 
 The application `requirements.txt` installs AutoRAG and its other dependencies
 from the RHOAI CPU Torch 2.15 index. It omits the packages supplied by the GPU
@@ -108,6 +126,8 @@ uv pip compile requirements-gpu.in --no-deps --generate-hashes --emit-index-url 
   --no-header --universal --python-version 3.12 --output-file requirements-gpu.txt
 uv pip compile requirements-onnxruntime.in --no-deps --generate-hashes --emit-index-url \
   --no-header --universal --python-version 3.12 --output-file requirements-onnxruntime.txt
+uv pip compile requirements-cpu.in --no-deps --generate-hashes --emit-index-url \
+  --no-header --universal --python-version 3.12 --output-file requirements-cpu.txt
 ```
 
 The CUDA package index URL ends in `/simple`. The `/simple/torch/` URL is only
