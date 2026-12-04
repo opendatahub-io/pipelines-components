@@ -21,12 +21,6 @@ parameters:
   - name: IMAGE
     value: quay.io/opendatahub/odh-autorag-inference:odh-stable
     description: Inference image reference (tag or digest)
-  - name: DB_SECRET_NAME
-    value: milvus
-    description: Secret with the vector database credentials (MILVUS_*/PGVECTOR_*/NEO4J_*)
-  - name: MAAS_SECRET_NAME
-    value: autorag-inference-maas
-    description: Secret with MAAS_BASE_URL (OpenAI-compatible root, usually ending in /v1) and MAAS_API_KEY
   - name: CONFIG_NAME
     value: autorag-inference-config
     description: ConfigMap holding the pattern's agent_config.json (key agent_config.json)
@@ -39,6 +33,28 @@ objects:
     kind: ServiceAccount
     metadata:
       name: ${APP_NAME}-caller
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: ${APP_NAME}-secret-reader
+      namespace: ${NS}
+    rules:
+      - apiGroups: [""]
+        resources: ["secrets"]
+        verbs: ["get"]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: ${APP_NAME}-secret-reader
+      namespace: ${NS}
+    subjects:
+      - kind: ServiceAccount
+        name: ${APP_NAME}
+        namespace: ${NS}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: ${APP_NAME}-secret-reader
   - apiVersion: v1
     kind: Secret
     metadata:
@@ -66,8 +82,6 @@ objects:
           containers:
             - name: ${APP_NAME}
               image: ${IMAGE}
-              # Always pull: the default image reference is a moving tag, and a
-              # cached node image would pin an old revision.
               imagePullPolicy: Always
               securityContext:
                 allowPrivilegeEscalation: false
@@ -76,9 +90,6 @@ objects:
               ports:
                 - containerPort: 8080
                   protocol: TCP
-              envFrom:
-                - secretRef: {name: "${MAAS_SECRET_NAME}"}
-                - secretRef: {name: "${DB_SECRET_NAME}"}
               env:
                 - name: K8S_API_URL
                   value: "https://kubernetes.default.svc"
@@ -90,9 +101,6 @@ objects:
               resources:
                 requests: {memory: "1Gi", cpu: "500m"}
                 limits: {memory: "2Gi", cpu: "2"}
-              # Startup gets its own generous budget: agent initialization
-              # (MaaS embedding probe, vector store connection) can outlast a
-              # plain liveness probe. Liveness only runs after startup passes.
               startupProbe:
                 httpGet: {path: /health, port: 8080}
                 periodSeconds: 10
@@ -127,8 +135,6 @@ objects:
     metadata:
       name: ${APP_NAME}
       annotations:
-        # Retrieval plus generation can outlast OpenShift's default 30s
-        # backend timeout.
         haproxy.router.openshift.io/timeout: 120s
     spec:
       to:

@@ -9,6 +9,7 @@ from ai4rag.rag.template.base_template import BaseRAGTemplate
 from ai4rag.rag.template.registry import get_template_spec
 
 from .config import AgentConfig
+from .secret_loader import load_credentials
 from .tools import initialize_retriever
 
 
@@ -40,6 +41,7 @@ def create_rag(
         or if the endpoint is not HTTPS (except for localhost).
     """
     config = AgentConfig.from_env()
+    load_credentials(config)
     model_id = model_id or config.model_id
     maas_base_url = (base_url or getenv("MAAS_BASE_URL", "")).strip().rstrip("/")
     api_key = api_key or getenv("MAAS_API_KEY")
