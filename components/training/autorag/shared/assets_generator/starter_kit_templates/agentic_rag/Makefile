@@ -14,10 +14,10 @@ help: ## Show this help
 env: ## Create venv and install dependencies
 	@echo "==> Creating virtual environment and installing dependencies..." && \
 	  rm -rf .venv && \
-	  uv sync --python 3.12 && \
+	  uv sync --locked --python 3.12 && \
 	  echo "" && \
 	  echo "Done. Activate with: source .venv/bin/activate" && \
-	  echo "Export MAAS_BASE_URL and MAAS_API_KEY, then run: make run-app"
+	  echo "Set your model and database environment as described in README.md, then run: make run-app"
 
 run-app: ## Run agent locally with hot-reload
 	@source .venv/bin/activate && set -a && if [ -f .env ]; then . ./.env; fi && set +a && \
@@ -25,10 +25,10 @@ run-app: ## Run agent locally with hot-reload
 	    echo "ERROR: Port $${PORT:-8000} is already in use." && \
 	    exit 1; \
 	  fi && \
-	  uv run uvicorn main:app --host 127.0.0.1 --port $${PORT:-8000} --reload --reload-exclude .venv
+	  uv run --locked uvicorn main:app --host 127.0.0.1 --port $${PORT:-8000} --reload --reload-exclude .venv
 
 test: ## Run unit tests
-	uv run --extra dev python -m pytest tests/ $(PYTEST_ARGS)
+	uv run --locked --extra dev python -m pytest tests/ $(PYTEST_ARGS)
 
 # ── openShell sandbox targets ────────────────────────────────────────────────
 # Every target below maps 1:1 to a `openshell/cli.py` subcommand:
@@ -48,7 +48,7 @@ create-sandbox: ## Delete existing sandbox and create a new one (with 120s timeo
 wait-sandbox: ## Poll until sandbox phase is Ready (max 300s)
 	@$(CLI) wait
 
-setup-egress: ## Add MaaS + vector database egress policies for agent Python binary
+setup-egress: ## Add model, cluster API, and database egress policies
 	@$(CLI) egress
 
 start-agent: ## Start agent with K8s ServiceAccount auth inside sandbox

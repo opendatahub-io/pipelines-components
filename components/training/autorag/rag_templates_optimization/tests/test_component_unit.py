@@ -285,7 +285,7 @@ class TestRagTemplatesOptimizationInterface:
         ):
             assert name in params
         assert "evaluators" not in params
-        for name in ("maas_secret_name", "db_secret_name", "input_data_secret_name", "input_data_bucket_name"):
+        for name in ("db_secret_name", "input_data_secret_name", "input_data_bucket_name"):
             assert sig.parameters[name].default is inspect.Parameter.empty
         assert sig.parameters["preset"].default == "speed"
         assert sig.parameters["component_status"].default is None
@@ -910,9 +910,10 @@ class TestRagTemplatesOptimizationRun:
             )
 
         pattern_json = json.loads((Path(rag_patterns.path) / "pattern_a" / "pattern.json").read_text(encoding="utf-8"))
-        assert pattern_json["indexing"]["pipeline_spec"]["parameters"]["input_data_keys"] == keys
-        assert pattern_json["indexing"]["pipeline_spec"]["parameters"]["preset"] == preset
-        assert pattern_json["indexing"]["pipeline_spec"]["parameters"]["ocr_lang"] == language_code
+        indexing_spec = pattern_json["indexing"]["pipeline_spec"]
+        assert indexing_spec["parameters"]["input_data_keys"] == keys
+        assert indexing_spec["parameters"]["preset"] == preset
+        assert indexing_spec["parameters"]["ocr_lang"] == (language_code or "")
 
         indexing_notebook_call = next(
             call for call in mocks.generate_notebook_from_template.call_args_list if call.args[0] == "maas_indexing"
@@ -1158,3 +1159,58 @@ def test_connection_validation_publishes_failed_stage_before_api_calls(tmp_path,
     assert "user:password" not in json.dumps(report)
     mocks.create_maas_client.assert_not_called()
     mocks.AI4RAGExperiment.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "match"),
+    [
+        ("GENERATION_OPENAI_BASE_URL", "https://changed.example/chat", "GENERATION_OPENAI_BASE_URL"),
+        ("EMBEDDING_OPENAI_MODEL", "different-model", "EMBEDDING_OPENAI_MODEL"),
+        ("generation_model_secret_name", "different-secret", "generation_model_secret_name"),
+    ],
+)
+def test_direct_optimization_rejects_secret_drift(tmp_path, monkeypatch, field, value, match):
+    """Validate both runtime bindings before restoring either model wrapper."""
+    mocks = _make_ai4rag_mocks()
+    mocks.modules["ai4rag.utils.network"] = SimpleNamespace(ensure_safe_url=mock.Mock())
+    search_space = _write_search_space_report(tmp_path)
+    bindings = tmp_path / "model_bindings.json"
+    _write_json(
+        bindings,
+        {
+            "type": "direct",
+            "embedding": {"base_url": "https://example.com/embed", "secret_name": "embed", "model_ids": ["em-0"]},
+            "generation": {"base_url": "https://example.com/chat", "secret_name": "chat", "model_ids": ["fm-0"]},
+        },
+    )
+    rag_patterns, leaderboard = _artifacts(tmp_path)
+    connection = {"embedding_model_secret_name": "embed", "generation_model_secret_name": "chat"}
+    for key, env_value in {
+        "MILVUS_URI": "https://milvus.example",
+        "EMBEDDING_OPENAI_BASE_URL": "https://example.com/embed/",
+        "EMBEDDING_OPENAI_MODEL": "em-0",
+        "GENERATION_OPENAI_BASE_URL": "https://example.com/chat",
+        "GENERATION_OPENAI_MODEL": "fm-0",
+    }.items():
+        monkeypatch.setenv(key, env_value)
+    if field in connection:
+        connection[field] = value
+    else:
+        monkeypatch.setenv(field, value)
+    with mock.patch.dict("sys.modules", mocks.modules), pytest.raises(ValueError, match=match):
+        rag_templates_optimization.python_func(
+            extracted_text=str(tmp_path / "ext"),
+            test_data=str(tmp_path / "test.json"),
+            search_space_mps_report=search_space,
+            model_bindings=str(bindings),
+            rag_patterns=rag_patterns,
+            test_data_key="test.json",
+            db_secret_name="db",
+            input_data_secret_name="corpus",
+            input_data_bucket_name="bucket",
+            leaderboard=leaderboard,
+            **connection,
+        )
+    mocks.get_foundation_models.assert_not_called()
+    mocks.get_embedding_models.assert_not_called()
+    mocks.create_maas_client.assert_not_called()

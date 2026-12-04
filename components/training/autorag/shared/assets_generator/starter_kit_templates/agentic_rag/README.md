@@ -1,7 +1,8 @@
 # Agentic RAG Starter Kit: `__PATTERN_NAME__`
 
 This project was generated from an optimized RAG pattern. Before deploying the
-application, make sure MaaS and the selected vector database are reachable.
+application, make sure the selected models and vector database are reachable.
+The generated model mode is `__MODEL_MODE__`.
 
 The indexed production collection is an input to this starter kit. Do not run
 `make load-docs` against it. Re-indexing belongs to the separate document
@@ -10,6 +11,19 @@ indexing pipeline and could overwrite or corrupt the shared collection.
 The application exposes `POST /v1/responses` and `GET /health`. The agent can
 call `rewrite_query` to refine a search, call `retriever` to fetch documents,
 and answer using the evidence found.
+
+## Run locally
+
+Run `make env`, configure the vector database environment, then run `make run-app`.
+For MaaS, set `MAAS_BASE_URL` and `MAAS_API_KEY`. For direct mode, set the following
+for both `EMBEDDING` and `GENERATION` in the process environment or a local `.env`.
+
+- `<ROLE>_OPENAI_BASE_URL` with the full API path recorded in `agent_config.json`.
+- `<ROLE>_OPENAI_MODEL` with the exact configured model ID.
+- `<ROLE>_OPENAI_API_KEY` when the endpoint requires a bearer token.
+
+For private endpoints, use the system trust store or set `SSL_CERT_FILE` to a
+trusted bundle. Run `uv lock --check` to verify the supplied lockfile.
 
 ## OpenShell deployment
 
@@ -26,19 +40,18 @@ and answer using the evidence found.
   - Cluster-wide read access to `ingresses.config/cluster`.
   - Access to the cluster OpenShell gateway through its registered mTLS
     certificates.
-- An OpenShell gateway installed on the cluster by an administrator (one-time
-  cluster prerequisite, not part of this starter kit).
-- The `openshell` CLI installed and available on `PATH`. The gateway registration and
+- An OpenShell gateway installed on the cluster by an administrator. Use
+  [pipelines-components/scripts/setup-openshell-gateway.sh](https://github.com/kubeflow/pipelines-components/blob/main/scripts/setup-openshell-gateway.sh).
+- A compatible `openshell` CLI on `PATH`. The gateway registration and
   mTLS client certificates live in `~/.config/openshell` (`OPENSHELL_CLI_STATE`).
-- `podman` installed locally for `make build-openshell`.
-- `uv` installed locally to update the dependency lockfile.
-- `python3` and `curl` installed locally for image discovery and API CA checks.
-- An OpenShift AI MaaS deployment exposing chat and embedding models, together
-  with credentials. The chat model must support tool calling so the agent can
-  invoke the retriever.
+- `python3` for the deployment CLI, `curl` for API CA checks, and `uv` for local
+  runs and lockfile verification.
+- MaaS or the two direct model Secrets referenced in `values.yaml`. The chat
+  model must support tool calling for agentic RAG. Direct Secrets define
+  `OPENAI_BASE_URL`, `OPENAI_MODEL`, and optional `OPENAI_API_KEY`.
 - A reachable Milvus, PostgreSQL/pgvector, or Neo4j instance and credentials,
   provided through the Kubernetes secrets referenced by `values.yaml`
-  (`maas_secret_name` and `db_secret_name`).
+  (`db_secret_name`).
   - For Milvus, provide `MILVUS_URI` and optionally `MILVUS_TOKEN` and
     `MILVUS_CA_CERT` for TLS.
   - For pgvector, provide `PGVECTOR_HOST` and optionally `PGVECTOR_PORT`,
@@ -77,7 +90,7 @@ stays an environment-only setting (`OPENSHELL_NAMESPACE`, default `openshell`).
 Run the following commands from the starter-kit root directory:
 
 ```bash
-uv lock
+uv lock --check
 make build-openshell
 make refresh-certs
 make deploy-openshell
@@ -111,6 +124,10 @@ connections under OpenShell's egress policies.
 To remove the sandbox and the agent route, run `make undeploy-openshell`. The
 cluster gateway, the images, and the other cluster prerequisites are left
 untouched.
+
+For private model CAs in OpenShell, set `OPENSHELL_MODEL_CA_BUNDLE` to a local
+PEM bundle before deploying. The sandbox permits the model host and port pairs
+from the selected connections.
 
 The generated `agent_config.json` stays in the starter kit and is injected into
 the sandbox during deployment. You can edit values such as `temperature` or

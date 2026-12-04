@@ -7,8 +7,8 @@ Automated system for building and optimizing Retrieval-Augmented Generation (RAG
 The Documents RAG Optimization Pipeline is an automated system for building and optimizing Retrieval-Augmented Generation (RAG) applications within Red Hat OpenShift AI. It leverages Kubeflow Pipelines to orchestrate the optimization workflow, using the ai4rag optimization engine to systematically
 explore RAG configurations and identify the best performing parameter settings based on an upfront-specified quality metric.
 
-The system integrates with MaaS (Models-as-a-Service) for inference and a vector database (Milvus, PGVector, or Neo4j) for retrieval, producing optimized RAG patterns as artifacts that can be deployed and used for production RAG applications. Each optimized pattern contains a ``pattern.json`` (with
-deployment settings), executable notebooks, and evaluation results.
+The system integrates with MaaS (Models-as-a-Service) or direct OpenAI-compatible endpoints and a vector database (Milvus, PGVector, or Neo4j) for retrieval, producing optimized RAG patterns as artifacts that can be deployed and used for production RAG applications. Each optimized pattern contains a
+``pattern.json`` (with deployment settings), executable notebooks, and evaluation results.
 
 ## Inputs 📥
 
@@ -19,15 +19,17 @@ deployment settings), executable notebooks, and evaluation results.
 | `test_data_key` | `str` | `None` | Object key (path) of the test data JSON file in the test data bucket. |
 | `input_data_secret_name` | `str` | `None` | Name of the Kubernetes secret holding S3-compatible credentials for input document data access. The following environment variables are required: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_ENDPOINT. AWS_DEFAULT_REGION is optional. |
 | `input_data_bucket_name` | `str` | `None` | S3 (or compatible) bucket name for the input documents. |
-| `maas_secret_name` | `str` | `None` | Name of the Kubernetes secret for the MaaS inference connection. The secret must define: MAAS_BASE_URL, MAAS_API_KEY. |
 | `db_secret_name` | `str` | `None` | Name of the database configuration secret. Set ``db_provider`` for DCH or shared PostgreSQL keys. Existing ``MILVUS_*``, ``PGVECTOR_*``, and ``NEO4J_*`` secrets remain supported. |
-| `embedding_models` | `list[str]` | `None` | List of embedding model identifiers to use in the search space. Required: MaaS exposes no metadata to distinguish model types, so embedding models can no longer be inferred and must be declared explicitly. |
-| `generation_models` | `list[str]` | `None` | List of foundation/generation model identifiers to use in the search space. Required: MaaS exposes no metadata to distinguish model types, so generation models can no longer be inferred and must be declared explicitly. |
+| `maas_secret_name` | `str` | `""` | Name of the MaaS Secret (MAAS_BASE_URL, MAAS_API_KEY). Leave empty for direct mode. |
+| `embedding_models` | `Optional[list[str]]` | `None` | Embedding candidate IDs required for MaaS. Omit or pass an empty list for direct mode. |
+| `generation_models` | `Optional[list[str]]` | `None` | Generation candidate IDs required for MaaS. Omit or pass an empty list for direct mode. |
 | `input_data_keys` | `list[str]` | `[]` | Up to ten object-key prefixes for input documents in the input data bucket. Every location is discovered and merged into one deduplicated corpus. |
 | `optimization_metric` | `str` | `overall_score` | Quality metric used to rank RAG patterns. Use an evaluator-qualified value such as ``"unitxt:faithfulness"``, ``"ragas:context_precision"``, or ``"custom:overall_score"`` (default). The ``speed`` preset supports Unitxt and custom metrics; ``balanced`` also supports RAGAS metrics. ``custom:overall_score`` aggregates Unitxt outputs for ``speed`` and Unitxt plus RAGAS outputs for ``balanced``. |
 | `optimization_max_rag_patterns` | `int` | `5` | Maximum number of optimization iterations and published RAG patterns (4-10, default 5). |
 | `preset` | `str` | `speed` | Pipeline quality tier. "speed" (default) uses recursive chunking, no table structure parsing, and no contextual enrichment. "balanced" enables Docling table layout parsing, hybrid chunking, and LLM contextual enrichment. Both presets use the same resource tier. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. Required for DCH and shared PostgreSQL secrets. Omit for legacy prefixed secrets. |
+| `embedding_model_secret_name` | `str` | `""` | Direct embedding Secret with OPENAI_BASE_URL, OPENAI_MODEL and optional OPENAI_API_KEY. |
+| `generation_model_secret_name` | `str` | `""` | Direct generation Secret with the same fields. |
 
 ## Metadata 🗂️
 
@@ -49,7 +51,7 @@ deployment settings), executable notebooks, and evaluation results.
   - pipeline
   - autorag
   - rag-optimization
-- **Last Verified**: 2026-11-27 00:00:00+00:00
+- **Last Verified**: 2026-11-30 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:
@@ -210,3 +212,8 @@ parameter values to create RAG Patterns.
 
 Set `db_provider` to `postgres`, `milvus`, or `neo4j` alongside `db_secret_name`.
 See the [connection contract and property mapping](../../../../components/training/autorag/shared/README.md).
+
+## Model connections
+
+The shared ADR covers the direct Secret format and deployment handoff.
+[ODH-ADR-0008](https://github.com/LukaszCmielowski/architecture-decision-records/blob/autox_3.7_refresh/architecture-decision-records/autorag/ODH-ADR-0008-openai-compatible-model-support.md)

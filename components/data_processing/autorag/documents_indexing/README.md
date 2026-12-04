@@ -6,7 +6,7 @@
 
 Chunk, embed, and index extracted documents into a vector store.
 
-Reads DoclingDocument JSON files from the *extracted_text* artifact, splits them into chunks, computes embeddings via MaaS, and inserts the resulting vectors into the configured vector store. Documents are processed in batches to bound memory consumption.
+Reads DoclingDocument JSON files from the *extracted_text* artifact, splits them into chunks, computes embeddings via MaaS or a direct OpenAI-compatible model, and inserts the resulting vectors into the configured vector store. Documents are processed in batches to bound memory consumption.
 
 The ``db_provider`` input selects the backend for DCH and shared PostgreSQL secrets. Omitting it preserves inference from legacy ``MILVUS_*``, ``PGVECTOR_*``, or ``NEO4J_*`` secret keys.
 
@@ -16,7 +16,7 @@ Individual document failures (corrupt JSON, chunking errors) are recorded in the
 
 | Parameter | Type | Default | Description |
 | --------- | ---- | ------- | ----------- |
-| `embedding_model_id` | `str` | `None` | Embedding model ID served by MaaS. |
+| `embedding_model_id` | `str` | `None` | Embedding model ID from the indexing blueprint. |
 | `extracted_text` | `dsl.Input[dsl.Artifact]` | `None` | Input artifact (directory) containing DoclingDocument JSON files from text extraction.  Searched recursively, since extraction preserves the nested source key of each document. |
 | `indexing_report` | `dsl.Output[dsl.Artifact]` | `None` | Output artifact containing ``indexing_report.json`` with per-document indexing status and pipeline settings. |
 | `indexing_report_html` | `dsl.Output[dsl.HTML]` | `None` | Output HTML artifact containing a styled rendering of the indexing results (summary stats, settings, per-document table). |
@@ -30,6 +30,8 @@ Individual document failures (corrupt JSON, chunking errors) are recorded in the
 | `collection_name` | `Optional[str]` | `None` | Vector store collection to reuse (matches ``pattern.json`` ``settings.store_binding.collection_name``). Omit to create a new collection. |
 | `graph_extraction_config` | `Optional[dict]` | `None` | Neo4j graph-extraction settings from an optimized pattern. Requires ``foundation_model_id`` when indexing into Neo4j; ignored by other vector stores. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. Omit only for legacy provider-prefixed secrets. |
+| `model_connections` | `Optional[dict]` | `None` | MaaS Secret reference or direct role endpoints and Secret names prepared by the indexing pipeline. Credentials come from the mounted Secrets. |
+| `report_context` | `Optional[dict]` | `None` | Corpus selection and text extraction settings for the indexing report. |
 
 ## Usage Examples 🧪
 
@@ -91,7 +93,7 @@ def example_pipeline(
 - **Tags**:
   - data-indexing
   - autorag
-- **Last Verified**: 2026-11-27 00:00:00+00:00
+- **Last Verified**: 2026-11-30 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:
