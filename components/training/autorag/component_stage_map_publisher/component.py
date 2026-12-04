@@ -18,7 +18,6 @@ def publish_component_stage_map(
     component_stage_map: dsl.Output[dsl.Artifact],
     db_provider: str = "",
     model_mode: str = "maas",
-    gpu_acceleration: bool = False,
 ) -> None:
     """Publish the component-to-stage map for dashboard consumption.
 
@@ -39,7 +38,6 @@ def publish_component_stage_map(
             infer graph mode from legacy database secret keys.
         model_mode: Selects the expected Dashboard stages and their KFP task IDs.
             Direct mode skips model pre-selection and uses the direct preparation and optimization tasks.
-        gpu_acceleration: Selects the compiled task ID for GPU text extraction.
 
     Raises:
         FileNotFoundError: If the template for ``pipeline_id`` is missing or empty.
@@ -134,8 +132,6 @@ def publish_component_stage_map(
     if pipeline_id == "documents-rag-optimization-pipeline":
         direct = model_mode == "direct"
         alternate_tasks = {"search_space_preparation", "rag_templates_optimization"} if direct else set()
-        if gpu_acceleration:
-            alternate_tasks.add("text_extraction")
         stage_map["model_mode"] = model_mode
         if direct:
             stage_map["description"] = stage_map["description"].replace("pre-select models, ", "")

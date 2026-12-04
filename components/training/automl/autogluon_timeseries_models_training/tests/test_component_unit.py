@@ -17,15 +17,17 @@ from ..component import autogluon_timeseries_models_training
 def isolated_sys_modules():
     """Mock component dependencies while keeping notebook helpers on real pandas."""
     import pandas as pd
-    from kfp_components.components.training.automl.shared import timeseries_notebook_utils
+    from kfp_components.components.training.automl.shared import timeseries_frequency, timeseries_notebook_utils
 
     # A cached helper retains its own pandas reference. Exercise it with real
     # pandas even when this suite runs before the loader or shared tests.
     with (
         mock.patch.object(timeseries_notebook_utils, "pd", pd),
+        mock.patch.object(timeseries_frequency, "pd", pd),
         mock.patch.dict(sys.modules, clear=False) as mocked_modules,
     ):
         mocked_modules["pandas"] = mock.MagicMock()
+        mocked_modules["pandas"].tseries.frequencies.to_offset = pd.tseries.frequencies.to_offset
         _ag = mock.MagicMock()
         _ag.__path__ = []
         _ag.__spec__ = None
@@ -68,6 +70,46 @@ def isolated_sys_modules():
         mocked_modules["autogluon.timeseries.models.ensemble"] = _ensemble
         with mock.patch("kfp_components.components.training.automl.shared.timeseries_refit.shutil.copytree"):
             yield
+
+
+@pytest.fixture(autouse=True)
+def mock_frequency_grid():
+    """Grid behavior is tested on real pandas separately from mocked SDK calls."""
+    with mock.patch(
+        "kfp_components.components.training.automl.shared.timeseries_frequency.validate_frequency_grid"
+    ) as validate:
+        yield validate
+
+
+@pytest.fixture(autouse=True)
+def mock_frequency_expansion():
+    """Expansion arithmetic is tested on real pandas independently of SDK doubles."""
+    with mock.patch(
+        "kfp_components.components.training.automl.shared.timeseries_frequency.validate_frequency_expansion"
+    ) as validate:
+        yield validate
+
+
+@pytest.fixture
+def frequency_component_kwargs(mock_artifacts, tmp_path):
+    """Common component arguments for frequency failure tests."""
+    models, extra_path, html, notebook = mock_artifacts
+    return {
+        "target": "target",
+        "id_column": "item_id",
+        "timestamp_column": "timestamp",
+        "train_data_path": "/tmp/train.parquet",
+        "test_data": mock.MagicMock(),
+        "top_n": 1,
+        "workspace_path": str(tmp_path),
+        "pipeline_name": "pipeline",
+        "run_id": "run",
+        "models_artifact": models,
+        "extra_train_data_path": extra_path,
+        "html_artifact": html,
+        "experiment_notebook": notebook,
+        "component_status": _make_component_status_artifact(tmp_path),
+    }
 
 
 @pytest.fixture
@@ -136,6 +178,8 @@ def _mock_ts_df():
     ts_df = mock.MagicMock()
     ts_df.num_items = 3
     ts_df.__len__.return_value = 30
+    ts_df.infer_frequency.return_value = "D"
+    ts_df.convert_frequency.return_value = ts_df
     return ts_df
 
 
@@ -174,16 +218,165 @@ class TestTimeseriesModelsTrainingUnitTests:
         assert hasattr(autogluon_timeseries_models_training, "python_func")
 
     @mock.patch("pandas.read_parquet")
+    @pytest.mark.parametrize("freq", ["invalid", "0D", "-1D", None, 1])
+    def test_invalid_frequency_fails_before_loading_or_model_selection(
+        self, read_parquet, frequency_component_kwargs, freq
+    ):
+        """Reject invalid user input before loading data or recording model selection."""
+        with pytest.raises(ValueError, match="freq"):
+            autogluon_timeseries_models_training.python_func(**frequency_component_kwargs, freq=freq)
+        read_parquet.assert_not_called()
+        status_path = Path(frequency_component_kwargs["component_status"].path) / "component_status.json"
+        assert json.loads(status_path.read_text())["stages"] == []
+
+    @mock.patch("pandas.read_parquet")
+    @mock.patch("autogluon.timeseries.TimeSeriesDataFrame")
+    @mock.patch("autogluon.timeseries.TimeSeriesPredictor")
+    @mock.patch(
+        "kfp_components.components.training.automl.shared.timeseries_frequency.infer_frequency_from_gaps",
+        return_value="D",
+    )
+    def test_incompatible_test_grid_fails_before_fitting(
+        self, infer_gaps, predictor, ts_frame, read_parquet, mock_frequency_grid, frequency_component_kwargs
+    ):
+        """Reject incompatible evaluation timestamps when cadence is guessed from gaps."""
+        train_ts, test_ts, keys = _mock_ts_df(), _mock_ts_df(), _mock_ts_df()
+        test_ts.infer_frequency.return_value = "h"
+        ts_frame.from_data_frame.side_effect = [train_ts, test_ts, keys]
+        ts_frame.return_value = _mock_ts_df()
+        ts_frame.return_value.infer_frequency.side_effect = ValueError("Irregular timestamps")
+        mock_frequency_grid.side_effect = ValueError("test data has incompatible timestamps")
+        with pytest.raises(ValueError, match="test data has incompatible"):
+            autogluon_timeseries_models_training.python_func(**frequency_component_kwargs)
+        predictor.assert_not_called()
+        mock_frequency_grid.assert_called_once_with(test_ts, "D", name="test data")
+
+    @mock.patch("pandas.read_parquet")
+    @mock.patch("autogluon.timeseries.TimeSeriesDataFrame")
+    @mock.patch("autogluon.timeseries.TimeSeriesPredictor")
+    @pytest.mark.parametrize("split", ["full training data", "selection training data", "test data"])
+    def test_explicit_frequency_expansion_fails_before_fitting(
+        self, predictor, ts_frame, read_parquet, mock_frequency_expansion, frequency_component_kwargs, split
+    ):
+        """Check the gaps in all splits before fitting any model with an explicit frequency."""
+
+        def validate(data, freq, name):
+            if name == split:
+                raise ValueError(f"series 'sparse' in {name} exceeds the 1000x limit")
+
+        mock_frequency_expansion.side_effect = validate
+        with pytest.raises(ValueError, match=f"series 'sparse' in {split}.*1000x"):
+            autogluon_timeseries_models_training.python_func(**frequency_component_kwargs, freq="s")
+        predictor.assert_not_called()
+
+    @mock.patch("pandas.read_parquet")
+    @mock.patch("autogluon.timeseries.TimeSeriesDataFrame")
+    @mock.patch("autogluon.timeseries.TimeSeriesPredictor")
+    @pytest.mark.parametrize("freq", ["D", ""])
+    @pytest.mark.parametrize("test_cadence", ["IRREG", "h"])
+    @pytest.mark.parametrize("periods", [1, 24, 25])
+    def test_holdout_periods_are_checked_after_conversion(
+        self,
+        predictor,
+        ts_frame,
+        read_parquet,
+        mock_frequency_grid,
+        frequency_component_kwargs,
+        freq,
+        test_cadence,
+        periods,
+    ):
+        """Reject an item shortened by aggregation before fitting any model."""
+        train_ts, test_ts, converted = _mock_ts_df(), _mock_ts_df(), _mock_ts_df()
+        ts_frame.from_data_frame.side_effect = [train_ts, test_ts, _mock_ts_df()]
+        ts_frame.return_value = _mock_ts_df()
+        test_ts.infer_frequency.return_value = test_cadence
+        test_ts.convert_frequency.return_value = converted
+        converted.num_timesteps_per_item.return_value = {"long": 100, "short": periods}
+        predictor.side_effect = RuntimeError("reached predictor construction")
+        if periods < 25:
+            with pytest.raises(ValueError, match=f"'short'.*{periods} periods.*'D'.*at least 25 periods"):
+                autogluon_timeseries_models_training.python_func(
+                    **frequency_component_kwargs, freq=freq, prediction_length=24
+                )
+            predictor.assert_not_called()
+        else:
+            with pytest.raises(RuntimeError, match="reached predictor construction"):
+                autogluon_timeseries_models_training.python_func(
+                    **frequency_component_kwargs, freq=freq, prediction_length=24
+                )
+        test_ts.convert_frequency.assert_called_once_with("D")
+        mock_frequency_grid.assert_not_called()
+
+    @mock.patch("pandas.read_parquet")
+    @mock.patch("autogluon.timeseries.TimeSeriesDataFrame")
+    @mock.patch("autogluon.timeseries.TimeSeriesPredictor")
+    @pytest.mark.parametrize(
+        ("start", "freq"),
+        [("2020-01-01 12:00", "D"), ("2020-01-01 12:00", "1D"), ("2020-01-01 00:15", "h")],
+    )
+    def test_regular_holdout_keeps_original_timestamps(
+        self, predictor, ts_frame, read_parquet, frequency_component_kwargs, start, freq
+    ):
+        """Do not resample a matching holdout, which would shift noon/quarter-hour timestamps."""
+        from kfp_components.components.training.automl.shared.timeseries_frequency import pd
+
+        dates = pd.date_range(start, periods=30, freq=freq)
+        test_ts = _mock_ts_df()
+        test_ts.index = pd.MultiIndex.from_product([["a"], dates], names=["item_id", "timestamp"])
+        original_index = test_ts.index.copy()
+        test_ts.infer_frequency.return_value = pd.infer_freq(dates)
+        test_ts.num_timesteps_per_item.return_value = {"a": len(dates)}
+        ts_frame.from_data_frame.side_effect = [_mock_ts_df(), test_ts, _mock_ts_df()]
+        predictor.side_effect = RuntimeError("reached predictor construction")
+
+        with pytest.raises(RuntimeError, match="reached predictor construction"):
+            autogluon_timeseries_models_training.python_func(**frequency_component_kwargs, freq=freq)
+
+        test_ts.convert_frequency.assert_not_called()
+        pd.testing.assert_index_equal(test_ts.index, original_index)
+
+    @mock.patch("pandas.read_parquet")
     @mock.patch("pandas.concat")
     @mock.patch("autogluon.timeseries.TimeSeriesDataFrame")
     @mock.patch("autogluon.timeseries.TimeSeriesPredictor")
+    @mock.patch(
+        "kfp_components.components.training.automl.shared.timeseries_frequency.infer_frequency_from_gaps",
+        return_value="D",
+    )
+    @mock.patch(
+        "kfp_components.components.training.automl.shared.back_testing.build_back_testing_json",
+        return_value={},
+    )
+    @pytest.mark.parametrize(
+        ("freq", "selection_freq", "full_freq"),
+        [
+            ("", "h", "h"),
+            ("   ", "h", "h"),
+            ("", None, None),
+            ("", "2D", None),
+            ("", None, "D"),
+            ("", "h", "2h"),
+            ("D", None, "D"),
+            (" h ", None, "D"),
+            ("2h", None, "D"),
+        ],
+    )
     def test_basic_flow_returns_expected_outputs(
         self,
+        mock_backtest,
+        mock_gap_inference,
         mock_predictor_cls,
         mock_ts_df_cls,
         mock_concat,
         mock_read_parquet,
         mock_artifacts,  # noqa: F811
+        mock_frequency_grid,
+        mock_frequency_expansion,
+        freq,
+        selection_freq,
+        full_freq,
+        caplog,
     ):
         """Happy path returns top models, config, and predictor path with full refit."""
         models_artifact, extra_train_path, html_artifact, experiment_notebook = mock_artifacts
@@ -203,16 +396,31 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
 
-        extra_ts = _mock_ts_df()
-        full_train_ts = _mock_ts_df()
-        # from_data_frame is called for: train, test, and once per model for build_predict_sample_artifact
-        mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = extra_ts
-        mock_ts_df_cls.return_value = full_train_ts
+        extra_ts, extra_keys, full_keys = _mock_ts_df(), _mock_ts_df(), _mock_ts_df()
+        full_train_ts, resampled_train_ts = _mock_ts_df(), _mock_ts_df()
+        full_train_ts.convert_frequency.return_value = resampled_train_ts
+        train_ts, test_ts = _mock_ts_df(), _mock_ts_df()
+        expected_freq = freq.strip() or full_freq or "D"
+        expected_source = "explicit" if freq.strip() else ("inferred" if full_freq else "gaps")
+        mock_ts_df_cls.from_data_frame.side_effect = [train_ts, test_ts, extra_keys, extra_ts]
+        train_ts.infer_frequency.return_value = selection_freq or "IRREG"
+        test_ts.num_timesteps_per_item.return_value = {"series": 12}
+        if full_freq is None:
+            full_keys.infer_frequency.side_effect = ValueError("Irregular timestamps")
+        else:
+            full_keys.infer_frequency.return_value = full_freq
+            full_train_ts.infer_frequency.return_value = full_freq
+        mock_ts_df_cls.side_effect = [full_keys, full_train_ts]
         mock_concat.return_value = mock.MagicMock()
 
-        train_df, test_df = mock.MagicMock(), mock.MagicMock()
-        mock_read_parquet.side_effect = [train_df, test_df]
+        def selection_fit(**kwargs):
+            assert mock.call(extra_train_path) not in mock_read_parquet.call_args_list
+            assert mock_ts_df_cls.call_count == 1
+
+        mock_predictor.fit.side_effect = selection_fit
+
+        train_df, test_df, extra_df = mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
+        mock_read_parquet.side_effect = [train_df, test_df, extra_df.copy(), extra_df]
 
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
@@ -232,22 +440,27 @@ class TestTimeseriesModelsTrainingUnitTests:
             train_data_file_key="datasets/ts.csv",
             models_artifact=models_artifact,
             extra_train_data_path=extra_train_path,
-            prediction_length=24,
+            prediction_length=8,
+            freq=freq,
             html_artifact=html_artifact,
             experiment_notebook=experiment_notebook,
             component_status=_DEFAULT_COMPONENT_STATUS,
         )
 
-        mock_read_parquet.assert_any_call("/tmp/train.parquet")
-        mock_read_parquet.assert_any_call("/tmp/test.parquet")
+        assert mock_read_parquet.call_args_list == [
+            mock.call("/tmp/train.parquet"),
+            mock.call("/tmp/test.parquet"),
+            mock.call(extra_train_path, columns=["item_id", "timestamp"]),
+            mock.call(extra_train_path),
+        ]
         mock_ts_df_cls.from_data_frame.assert_any_call(train_df, id_column="item_id", timestamp_column="timestamp")
         mock_ts_df_cls.from_data_frame.assert_any_call(test_df, id_column="item_id", timestamp_column="timestamp")
-        mock_ts_df_cls.from_path.assert_called_once_with(
-            path=extra_train_path,
-            id_column="item_id",
-            timestamp_column="timestamp",
-        )
-        mock_concat.assert_called_once()
+        mock_ts_df_cls.from_data_frame.assert_any_call(extra_df, id_column="item_id", timestamp_column="timestamp")
+        to_datetime = sys.modules["pandas"].to_datetime
+        to_datetime.assert_any_call(extra_df["timestamp"], utc=True)
+        to_datetime.return_value.dt.tz_localize.assert_any_call(None)
+        extra_df.__setitem__.assert_called_once_with("timestamp", to_datetime.return_value.dt.tz_localize.return_value)
+        assert mock_concat.call_count == 2
         concat_frames = mock_concat.call_args[0][0]
         assert len(concat_frames) == 2
         assert concat_frames[1] is extra_ts
@@ -255,7 +468,34 @@ class TestTimeseriesModelsTrainingUnitTests:
         assert result.top_models == ["DeepAR", "TFT"]
         assert result.eval_metric == "mean_absolute_scaled_error"
         assert result.predictor_path == "/tmp/workspace/timeseries_predictor"
-        assert result.model_config["prediction_length"] == 24
+        assert result.model_config["prediction_length"] == 8
+        assert [call.kwargs["freq"] for call in mock_predictor_cls.call_args_list] == [expected_freq] * 3
+        if expected_freq != "D":
+            test_ts.convert_frequency.assert_called_once_with(expected_freq)
+        else:
+            test_ts.convert_frequency.assert_not_called()
+        assert result.model_config["freq"] == expected_freq
+        assert result.model_config["frequency_source"] == expected_source
+        status = json.loads((Path(_DEFAULT_COMPONENT_STATUS.path) / "component_status.json").read_text())
+        selection = next(stage for stage in status["stages"] if stage["id"] == "model_selection")
+        assert selection["metrics"]["freq"] == expected_freq
+        assert selection["metrics"]["frequency_source"] == expected_source
+        resamples_full = expected_source == "gaps" or (freq.strip() and full_freq != expected_freq)
+        if resamples_full:
+            full_train_ts.convert_frequency.assert_called_once_with(expected_freq)
+            expansion_kwargs = {"max_expansion": 10} if expected_source == "gaps" else {}
+            mock_frequency_expansion.assert_any_call(
+                full_train_ts, expected_freq, name="full training data", **expansion_kwargs
+            )
+        else:
+            full_train_ts.convert_frequency.assert_not_called()
+        if expected_source == "gaps":
+            mock_gap_inference.assert_called_once_with(full_keys)
+            mock_frequency_grid.assert_called_once_with(train_ts, expected_freq, name="selection training data")
+            assert "inferred freq='D' from timestamp gaps" in caplog.text
+        else:
+            mock_gap_inference.assert_not_called()
+            mock_frequency_grid.assert_not_called()
         assert result.model_config["presets"] == "speed"
         assert result.model_config["time_limit"] == 600
         assert mock_predictor.fit.call_args.kwargs["presets"] == "medium_quality"
@@ -267,8 +507,15 @@ class TestTimeseriesModelsTrainingUnitTests:
         assert result.model_config["known_covariates_names"] == []
         assert result.model_config["num_models_trained"] == 3
         assert mock_refit_predictor.fit.call_count == 2
+        expected_refit_train = resampled_train_ts if resamples_full else full_train_ts
+        assert all(
+            call.kwargs["train_data"] is expected_refit_train for call in mock_refit_predictor.fit.call_args_list
+        )
+        assert len(mock_backtest.call_args_list) == 2
+        assert all(call.kwargs["train_data"] is expected_refit_train for call in mock_backtest.call_args_list)
         assert all(call.kwargs["time_limit"] == 300 for call in mock_refit_predictor.fit.call_args_list)
         assert [call.kwargs["model"] for call in mock_refit_predictor.evaluate.call_args_list] == ["DeepAR", "TFT"]
+        assert all(call.args[0] is test_ts for call in mock_refit_predictor.evaluate.call_args_list)
         # Verify full refit happened
         assert "model_names" in models_artifact.metadata
         assert "context" in models_artifact.metadata
@@ -312,10 +559,9 @@ class TestTimeseriesModelsTrainingUnitTests:
         predictor_cls.load.side_effect = None
         predictor_cls.load.return_value = refit
         ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        ts_df_cls.from_path.return_value = _mock_ts_df()
         ts_df_cls.return_value = _mock_ts_df()
         concat.return_value = mock.MagicMock()
-        read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        read_parquet.return_value = mock.MagicMock()
         models_artifact, extra_path, html_artifact, notebook = mock_artifacts
         result = autogluon_timeseries_models_training.python_func(
             target="sales",
@@ -380,10 +626,9 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
 
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
@@ -436,10 +681,9 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_csv.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_csv.return_value = mock.MagicMock()
 
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.csv"
@@ -492,12 +736,10 @@ class TestTimeseriesModelsTrainingUnitTests:
 
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
-        # from_data_frame is called for: train, test, and once per model for build_predict_sample_artifact (1 model)
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -523,12 +765,8 @@ class TestTimeseriesModelsTrainingUnitTests:
         # Check that first predictor call (selection) has known_covariates
         assert mock_predictor_cls.call_args_list[0][1]["known_covariates_names"] == covariates
         assert result.model_config["known_covariates_names"] == covariates
-        mock_ts_df_cls.from_path.assert_called_once_with(
-            path=extra_train_path,
-            id_column="item_id",
-            timestamp_column="timestamp",
-        )
-        mock_concat.assert_called_once()
+        mock_read_parquet.assert_any_call(extra_train_path)
+        assert mock_concat.call_count == 2
 
     @mock.patch("pandas.read_parquet")
     @mock.patch("autogluon.timeseries.TimeSeriesDataFrame")
@@ -547,7 +785,7 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_predictor.leaderboard.return_value = _mock_leaderboard(["DeepAR", "AutoARIMA"])
         mock_predictor_cls.return_value = mock_predictor
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -683,7 +921,7 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_predictor.fit.side_effect = RuntimeError("boom")
         mock_predictor_cls.return_value = mock_predictor
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -722,7 +960,7 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_predictor.leaderboard.side_effect = RuntimeError("no leaderboard")
         mock_predictor_cls.return_value = mock_predictor
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -778,10 +1016,9 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -844,12 +1081,10 @@ class TestTimeseriesModelsTrainingUnitTests:
 
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_1, mock_refit_2, mock_refit_3]
         _configure_predictor_api(mock_predictor_cls)
-        # from_data_frame: train, test, and successful refits (DeepAR, AutoARIMA) in build_predict_sample_artifact
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -916,10 +1151,9 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_1, mock_refit_2]
         _configure_predictor_api(mock_predictor_cls)
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -1043,10 +1277,9 @@ class TestTimeseriesModelsTrainingUnitTests:
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -1101,12 +1334,10 @@ class TestTimeseriesModelsTrainingUnitTests:
 
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
-        # from_data_frame: train, test, and once per model in build_predict_sample_artifact (1 model)
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -1219,14 +1450,14 @@ class TestMetricsJsonSignConvention:
         second_refit.evaluate.return_value = {"MASE": -second_mase, "MSE": -0.5, "BIAS": 0.2, "HIGHER": second_higher}
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor, second_refit]
         _configure_predictor_api(mock_predictor_cls)
-        # from_data_frame is called for: train, test, and once per model for build_predict_sample_artifact
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
         mock_read_parquet.side_effect = [
             pd.DataFrame({"timestamp": ["2025-01-01"], "sales": [1.0]}),
             pd.DataFrame({"timestamp": ["2025-01-02"], "sales": [2.0]}),
+            pd.DataFrame({"timestamp": ["2025-01-03"]}),
+            pd.DataFrame({"timestamp": ["2025-01-03"], "sales": [3.0]}),
         ]
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
@@ -1335,12 +1566,10 @@ class TestBackTestingArtifactFailure:
 
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
-        # from_data_frame is called for: train, test, and once per model for build_predict_sample_artifact (1 model)
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -1413,11 +1642,10 @@ class TestLeaderboardPhase:
         mock_refit_predictor.evaluate.return_value = {"MASE": -0.42}
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
-        mock_ts_df_cls.from_data_frame.side_effect = [_mock_ts_df(), _mock_ts_df(), _mock_ts_df()]
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
+        mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -1493,11 +1721,10 @@ class TestLeaderboardPhase:
         mock_refit_predictor.evaluate.return_value = {"MASE": -0.42}
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
-        mock_ts_df_cls.from_data_frame.side_effect = [_mock_ts_df(), _mock_ts_df(), _mock_ts_df()]
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
+        mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -1554,11 +1781,10 @@ class TestLeaderboardPhase:
         mock_refit_predictor.evaluate.return_value = {"MASE": -0.30}
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
-        mock_ts_df_cls.from_data_frame.side_effect = [_mock_ts_df(), _mock_ts_df(), _mock_ts_df()]
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
+        mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
 
@@ -1613,10 +1839,9 @@ class TestPredictorMetadata:
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
 
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
@@ -1681,10 +1906,9 @@ class TestPredictorMetadata:
         mock_predictor_cls.side_effect = [mock_predictor, mock_refit_predictor]
         _configure_predictor_api(mock_predictor_cls)
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = _mock_ts_df()
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
 
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
@@ -1740,10 +1964,9 @@ class TestTimeseriesInferenceBlock:
         full_train_ts = _mock_ts_df()
         full_train_ts.columns = ["sales"]
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = full_train_ts
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
 
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
@@ -1818,10 +2041,9 @@ class TestTimeseriesInferenceBlock:
         full_train_ts.__getitem__ = lambda self, key: promo_col if key == "promo" else temp_col
         full_train_ts.__contains__ = lambda self, key: key in ("promo", "temperature", "sales")
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = full_train_ts
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
 
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
@@ -1920,10 +2142,9 @@ class TestTimeseriesInferenceBlock:
         full_train_ts = _mock_ts_df()
         full_train_ts.columns = ["sales"]
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = full_train_ts
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
 
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"
@@ -1997,10 +2218,9 @@ class TestTimeseriesInferenceBlock:
         full_train_ts.columns = ["sales", "promo"]
         full_train_ts.__getitem__ = mock.MagicMock(side_effect=RuntimeError("dtype lookup failed"))
         mock_ts_df_cls.from_data_frame.return_value = _mock_ts_df()
-        mock_ts_df_cls.from_path.return_value = _mock_ts_df()
         mock_ts_df_cls.return_value = full_train_ts
         mock_concat.return_value = mock.MagicMock()
-        mock_read_parquet.side_effect = [mock.MagicMock(), mock.MagicMock()]
+        mock_read_parquet.return_value = mock.MagicMock()
 
         test_data = mock.MagicMock()
         test_data.path = "/tmp/test.parquet"

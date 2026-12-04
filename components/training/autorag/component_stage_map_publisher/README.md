@@ -18,7 +18,6 @@ execution begins. An ``mlflow`` block is added from the platform-injected ``KFP_
 | `component_stage_map` | `dsl.Output[dsl.Artifact]` | `None` | Output artifact containing the component-to-stage map. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. When omitted, infer graph mode from legacy database secret keys. |
 | `model_mode` | `str` | `maas` | Selects the expected Dashboard stages and their KFP task IDs. Direct mode skips model pre-selection and uses the direct preparation and optimization tasks. |
-| `gpu_acceleration` | `bool` | `False` | Selects the compiled task ID for GPU text extraction. |
 
 ## Outputs 📤
 

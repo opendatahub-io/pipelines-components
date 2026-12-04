@@ -15,8 +15,8 @@ from ..pipeline import documents_indexing_pipeline
 
 _EXPECTED_ROOT_DAG_TASK_IDS = (
     "documents-discovery",
+    "text-extraction",
     "condition-branches-1",
-    "condition-branches-4",
     "validate-indexing-models",
 )
 
@@ -44,9 +44,9 @@ class TestDocumentsIndexingPipelineUnit:
             "ocr_lang",
             "graph_extraction_config",
             "preset",
-            "gpu_acceleration",
         ):
             assert name in inputs
+        assert "gpu_acceleration" not in inputs
 
     def test_pipeline_compiles(self):
         """Pipeline compiles to a valid YAML package."""
@@ -69,7 +69,7 @@ class TestDocumentsIndexingPipelineUnit:
         )
 
     def test_compiled_pipeline_task_dependencies(self):
-        """Extraction consumes document discovery and indexing follows extraction."""
+        """Indexing depends on extraction; extraction depends on discovery."""
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
             tmp_path = tmp.name
         try:
@@ -79,10 +79,10 @@ class TestDocumentsIndexingPipelineUnit:
             )
             spec = load_pipeline_spec_document(Path(tmp_path))
             tasks = spec["root"]["dag"]["tasks"]
-            assert tasks["condition-branches-1"]["dependentTasks"] == ["documents-discovery"]
+            assert tasks["text-extraction"]["dependentTasks"] == ["documents-discovery"]
             assert tasks["documents-discovery"]["dependentTasks"] == ["validate-indexing-models"]
-            assert set(tasks["condition-branches-4"]["dependentTasks"]) == {
-                "condition-branches-1",
+            assert set(tasks["condition-branches-1"]["dependentTasks"]) == {
+                "text-extraction",
                 "validate-indexing-models",
             }
         finally:
@@ -109,10 +109,10 @@ class TestDocumentsIndexingPipelineUnit:
         )
         spec = load_pipeline_spec_document(tmp_file)
         preset_input = spec["root"]["inputDefinitions"]["parameters"]["preset"]
-        extraction_inputs = spec["root"]["dag"]["tasks"]["condition-branches-1"]["inputs"]["parameters"]
+        extraction_inputs = spec["root"]["dag"]["tasks"]["text-extraction"]["inputs"]["parameters"]
 
         assert preset_input["defaultValue"] == "speed"
-        assert extraction_inputs["pipelinechannel--preset"] == {"componentInputParameter": "preset"}
+        assert extraction_inputs["preset"] == {"componentInputParameter": "preset"}
 
     def test_compiled_pipeline_wires_indexing_parameters(self):
         """Chunking and embedding pipeline inputs reach the indexing component."""
@@ -133,7 +133,6 @@ class TestDocumentsIndexingPipelineUnit:
         assert "componentInputParameter: foundation_model_id" in content
         assert "componentInputParameter: foundation_model_params" in content
         assert "componentInputParameter: collection_name" in content
-        assert "componentInputParameter: preset" in content
         assert "comp-documents-indexing:" in content
 
     def test_compiled_pipeline_wires_graph_extraction_config(self, tmp_path):
@@ -146,7 +145,7 @@ class TestDocumentsIndexingPipelineUnit:
         spec = load_pipeline_spec_document(tmp_file)
         root_inputs = spec["root"]["inputDefinitions"]["parameters"]
         component_inputs = spec["components"]["comp-documents-indexing"]["inputDefinitions"]["parameters"]
-        task_inputs = spec["components"]["comp-condition-6"]["dag"]["tasks"]["documents-indexing-2"]["inputs"][
+        task_inputs = spec["components"]["comp-condition-3"]["dag"]["tasks"]["documents-indexing-2"]["inputs"][
             "parameters"
         ]
 
@@ -159,22 +158,7 @@ class TestDocumentsIndexingPipelineUnit:
             assert "kg_extraction_config" not in inputs
 
     def test_compiled_pipeline_wires_ocr_lang_to_text_extraction(self):
-        """ocr_lang reaches text extraction so indexing OCRs the corpus the way the experiment did."""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
-            tmp_path = tmp.name
-        try:
-            compiler.Compiler().compile(
-                pipeline_func=documents_indexing_pipeline,
-                package_path=tmp_path,
-            )
-            content = Path(tmp_path).read_text(encoding="utf-8")
-        finally:
-            Path(tmp_path).unlink(missing_ok=True)
-
-        assert "componentInputParameter: ocr_lang" in content
-
-    def test_compiled_pipeline_declares_gpu_only_for_gpu_branch(self):
-        """The GPU branch has a literal GPU limit and the CPU branch has none."""
+        """ocr_lang reaches extraction so indexing OCRs the corpus the way the experiment did."""
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
             tmp_path = tmp.name
         try:
@@ -183,15 +167,10 @@ class TestDocumentsIndexingPipelineUnit:
                 package_path=tmp_path,
             )
             spec = load_pipeline_spec_document(Path(tmp_path))
+            te_inputs = spec["root"]["dag"]["tasks"]["text-extraction"]["inputs"]["parameters"]
+            assert te_inputs["ocr_lang"]["componentInputParameter"] == "ocr_lang"
         finally:
             Path(tmp_path).unlink(missing_ok=True)
-
-        executors = spec["deploymentSpec"]["executors"]
-        gpu = executors["exec-text-extraction"]["container"]["resources"]["accelerator"]
-        cpu = executors["exec-text-extraction-2"]["container"]["resources"]
-        assert gpu["resourceType"] == "nvidia.com/gpu"
-        assert gpu["resourceCount"] == "1"
-        assert "accelerator" not in cpu
 
     def test_compiled_pipeline_wires_s3_maas_and_vector_db_secrets(self):
         """S3 secrets attach to discovery/extraction; MaaS + vector-DB secrets attach to indexing."""
@@ -249,7 +228,7 @@ def test_indexing_receives_provider_and_shared_database_secret(tmp_path):
     assert spec["root"]["inputDefinitions"]["parameters"]["db_provider"]["defaultValue"] == ""
     assert spec["root"]["inputDefinitions"]["parameters"]["db_provider"]["isOptional"] is True
     assert "provider" not in spec["root"]["inputDefinitions"]["parameters"]
-    task = spec["components"]["comp-condition-5"]["dag"]["tasks"]["documents-indexing"]
+    task = spec["components"]["comp-condition-2"]["dag"]["tasks"]["documents-indexing"]
     assert task["inputs"]["parameters"]["db_provider"] == {"componentInputParameter": "pipelinechannel--db_provider"}
     component = spec["components"][task["componentRef"]["name"]]
     provider_input = component["inputDefinitions"]["parameters"]["db_provider"]
@@ -276,7 +255,7 @@ def test_native_thread_limits_apply_only_to_extraction(tmp_path):
     }
     for name, executor in executors.items():
         environment = {item["name"]: item["value"] for item in executor["container"].get("env", [])}
-        if name in {"exec-text-extraction", "exec-text-extraction-2"}:
+        if name == "exec-text-extraction":
             assert expected.items() <= environment.items()
         else:
             assert not expected.keys() & environment.keys()
@@ -289,7 +268,7 @@ def test_indexing_branch_secret_contract(tmp_path):
     path = tmp_path / "indexing.yaml"
     compiler.Compiler().compile(documents_indexing_pipeline, str(path))
     spec, platform = list(yaml.safe_load_all(path.read_text()))
-    group = spec["components"]["comp-condition-branches-4"]
+    group = spec["components"]["comp-condition-branches-1"]
     branches = group["dag"]["tasks"].values()
     maas, graph, vector = (task["triggerPolicy"]["condition"] for task in branches)
     assert maas.endswith("== 'maas'")
@@ -309,7 +288,7 @@ def test_indexing_branch_secret_contract(tmp_path):
         assert validation["inputDefinitions"]["parameters"][name]["isOptional"]
         assert validation["outputDefinitions"]["parameters"][name]["parameterType"] == parameter_type
 
-    indexing_inputs = spec["root"]["dag"]["tasks"]["condition-branches-4"]["inputs"]
+    indexing_inputs = spec["root"]["dag"]["tasks"]["condition-branches-1"]["inputs"]
     branch_inputs = indexing_inputs["parameters"]
     for name in (
         "embedding_params",
@@ -325,13 +304,14 @@ def test_indexing_branch_secret_contract(tmp_path):
 
     executors = platform["platforms"]["kubernetes"]["deploymentSpec"]["executors"]
     (extracted_text_input,) = indexing_inputs["artifacts"]
-    assert indexing_inputs["artifacts"][extracted_text_input]["taskOutputArtifact"]["producerTask"] == (
-        "condition-branches-1"
-    )
+    assert indexing_inputs["artifacts"][extracted_text_input]["taskOutputArtifact"] == {
+        "outputArtifactKey": "extracted_text",
+        "producerTask": "text-extraction",
+    }
     for component, task, roles in (
-        ("comp-condition-5", "documents-indexing", ()),
-        ("comp-condition-6", "documents-indexing-2", ("EMBEDDING", "GENERATION")),
-        ("comp-condition-7", "documents-indexing-3", ("EMBEDDING",)),
+        ("comp-condition-2", "documents-indexing", ()),
+        ("comp-condition-3", "documents-indexing-2", ("EMBEDDING", "GENERATION")),
+        ("comp-condition-4", "documents-indexing-3", ("EMBEDDING",)),
     ):
         task_inputs = spec["components"][component]["dag"]["tasks"][task]["inputs"]
         assert task_inputs["artifacts"]["extracted_text"] == {"componentInputArtifact": extracted_text_input}

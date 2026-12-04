@@ -38,7 +38,6 @@ Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also inc
 | `model_bindings` | `dsl.InputPath(dsl.Artifact)` | `None` | Endpoint URLs, Secret names, and candidate model IDs recorded by search-space preparation. Direct runs compare the mounted models against this artifact before restoring the search space. |
 | `embedding_model_secret_name` | `str` | `""` | Direct embedding Secret selected for the run. |
 | `generation_model_secret_name` | `str` | `""` | Direct generation Secret selected for the run. |
-| `gpu_acceleration` | `bool` | `False` | Whether optimization used GPU extraction. Saved as the default in each generated ``pattern.json`` indexing pipeline spec. |
 
 ## Usage Examples 🧪
 
