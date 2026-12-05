@@ -1,0 +1,13 @@
+---
+name: autogluon_multimodal_models_training
+description: Train, rank, and export curated AutoMM image classifiers and regressors.
+stability: alpha
+dependencies:
+  kubeflow:
+    - name: Pipelines
+      version: ">=2.16.1"
+tags:
+  - training
+  - automl
+  - multimodal
+lastVerified: 2026-12-02T00:00:00Z
