@@ -9,6 +9,7 @@ from ai4rag.rag.template.base_template import BaseRAGTemplate
 from ai4rag.rag.template.registry import get_template_spec
 
 from .config import AgentConfig
+from .secret_loader import load_credentials
 from .tools import initialize_retriever
 
 
@@ -40,6 +41,7 @@ def create_rag(
         or if the endpoint is not HTTPS (except for localhost).
     """
     config = AgentConfig.from_env()
+    load_credentials(config)
     model_id = model_id or config.model_id
     maas_base_url = (base_url or getenv("MAAS_BASE_URL", "")).strip().rstrip("/")
     api_key = api_key or getenv("MAAS_API_KEY")
@@ -74,11 +76,18 @@ def create_rag(
         language=Language(code=config.language_code, name=config.language_name),
     )
 
+    # Only agentic templates accept the context-overflow fallback option;
+    # SequentialRAG rejects it (ai4rag 0.27).
+    template_kwargs = (
+        {"enable_context_compression": config.enable_context_compression}
+        if config.template_id.startswith("agentic")
+        else {}
+    )
     return get_template_spec(config.template_id).template_class(
         foundation_model=foundation_model,
         retriever=initialize_retriever(
             client=client,
             config=config,
         ),
-        enable_context_compression=config.enable_context_compression,
+        **template_kwargs,
     )
