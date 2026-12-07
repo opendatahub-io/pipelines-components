@@ -1,4 +1,5 @@
-nameOverride: "__PATTERN_NAME__"
+---
+nameOverride: __PATTERN_NAME_YAML__
 
 # Resolution order: environment or .env > this file > built-in default.
 deployment:
@@ -10,5 +11,4 @@ deployment:
   sandbox_name: ""
 
 secrets:
-  maas_secret_name: "__MAAS_SECRET_NAME__"
-  db_secret_name: "__DB_SECRET_NAME__"
+  __SECRET_REFERENCES__: ""

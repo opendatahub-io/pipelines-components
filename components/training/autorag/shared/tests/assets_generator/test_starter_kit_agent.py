@@ -31,6 +31,8 @@ def agent_module(monkeypatch, mocker):
         language_name="English",
         embedding_model_id="embedding-model",
         embedding_dimension=768,
+        embedding_context_length=None,
+        model_mode="maas",
         collection_name="test-collection",
         provider_type="milvus",
         retrieval_method="simple",
@@ -45,26 +47,42 @@ def agent_module(monkeypatch, mocker):
     return module
 
 
-def test_create_rag_reuses_one_maas_client(agent_module, mocker):
-    """The foundation model and retriever share the same MaaS client."""
+@pytest.mark.parametrize("template_id", ["agentic_rag", "sequential_rag"])
+def test_create_rag_reuses_one_maas_client(agent_module, monkeypatch, mocker, template_id):
+    """Load credentials before building a MaaS client and pass template-specific settings."""
     client = mocker.sentinel.client
     rag = mocker.sentinel.rag
     retriever = mocker.sentinel.retriever
+    config = agent_module.AgentConfig.from_env()
+    config.template_id = template_id
+    monkeypatch.delenv("MAAS_BASE_URL", raising=False)
+    monkeypatch.delenv("MAAS_API_KEY", raising=False)
+
+    def load_credentials(runtime_config):
+        assert runtime_config is config
+        monkeypatch.setenv("MAAS_BASE_URL", "https://maas.example/v1/")
+        monkeypatch.setenv("MAAS_API_KEY", "secret")
+
+    mocker.patch.object(agent_module, "load_credentials", side_effect=load_credentials)
     openai = mocker.patch.object(agent_module, "OpenAI", return_value=client)
     foundation_model = mocker.patch.object(agent_module, "OpenAIFoundationModel")
     initialize_retriever = mocker.patch.object(agent_module, "initialize_retriever", return_value=retriever)
     rag_class = mocker.Mock(return_value=rag)
     mocker.patch.object(agent_module, "get_template_spec", return_value=SimpleNamespace(template_class=rag_class))
 
-    result = agent_module.create_rag(base_url="https://maas.example/v1/", api_key="secret")
+    result = agent_module.create_rag(config=config)
 
     assert result is rag
     openai.assert_called_once_with(api_key="secret", base_url="https://maas.example/v1")
     assert foundation_model.call_args.kwargs["client"] is client
     assert initialize_retriever.call_args.kwargs["client"] is client
     assert initialize_retriever.call_args.kwargs["config"].model_id == "test-model"
-    assert rag_class.call_args.kwargs["retriever"] is retriever
-    assert rag_class.call_args.kwargs["enable_context_compression"] is True
+    template_kwargs = {"enable_context_compression": True} if template_id == "agentic_rag" else {}
+    rag_class.assert_called_once_with(
+        foundation_model=foundation_model.return_value,
+        retriever=retriever,
+        **template_kwargs,
+    )
 
 
 def test_rrf_ranker_k_reaches_retriever(agent_module, mocker):

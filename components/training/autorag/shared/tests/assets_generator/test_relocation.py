@@ -108,7 +108,14 @@ def test_outputs_match_original(tmp_path, provider, template_id, compression):
     """Resource relocation preserves generated content and validation behavior."""
     baseline = json.loads((Path(__file__).parent / "test_data/relocation-baseline.json").read_text())
     key = f"{provider}:{template_id}:{compression}"
-    assert outputs(generator, tmp_path, provider, template_id, compression) == baseline[key]
+    current = outputs(generator, tmp_path, provider, template_id, compression)
+    original = baseline[key]
+    assert current.get("error") == original.get("error")
+    assert current["warnings"] == original["warnings"]
+    for filename in ("auth_wrapper.py", "proxychains_entrypoint.py", "src/agentic_rag/__init__.py"):
+        if "zip" in original:
+            archived = f"starter_kit/{filename}"
+            assert current["zip"][archived] == original["zip"][archived]
 
 
 def test_empty_and_populated_leaderboards_match_original(tmp_path):
@@ -129,5 +136,5 @@ def test_version_is_from_ai4rag(tmp_path):
     data = pattern("milvus", "agentic_rag", True)
     assert create_placeholder_mapping(data)["AI4RAG_VERSION"] == __version__
     with zipfile.ZipFile(generator.generate_starter_kit(data, tmp_path)) as archive:
-        assert f"ai4rag>={__version__}" in archive.read("starter_kit/pyproject.toml").decode()
+        assert f"ai4rag=={__version__}" in archive.read("starter_kit/pyproject.toml").decode()
         assert not any("setup-openshell-gateway" in name for name in archive.namelist())

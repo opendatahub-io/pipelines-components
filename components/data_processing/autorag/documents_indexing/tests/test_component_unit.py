@@ -779,3 +779,39 @@ def test_dch_postgres_indexes_using_pgvector(tmp_path):
     mocks["get_vector_store_config"].assert_called_once_with("pgvector")
     settings = json.loads(Path(report.path).read_text())["settings"]
     assert settings["store_binding"]["provider_type"] == "pgvector"
+
+
+@pytest.mark.parametrize("embedding_params", [None, {"embedding_dimension": 2, "context_length": 4096}])
+@pytest.mark.parametrize("recorded_url", [None, "https://previous.example/v1"])
+def test_direct_indexing_uses_the_mounted_endpoint(tmp_path, monkeypatch, recorded_url, embedding_params):
+    """Use the URL from the Secret even when an older connection includes a different URL."""
+    from kfp_components.components.training.autorag.shared import direct_models
+
+    modules, mocks = _make_ai4rag_mocks()
+    modules["ai4rag.utils.network"] = _make_module_mock(ensure_safe_url=mock.Mock())
+    modules["ai4rag.utils.clients.maas_client"] = _make_module_mock(is_ssl_error=mock.Mock(return_value=False))
+    mocks["LangChainChunker"].return_value.split_documents.return_value = ["chunk"]
+    monkeypatch.setenv("MILVUS_URI", "https://milvus.example")
+    base_url = "https://mounted.example/path/v1"
+    monkeypatch.setenv("EMBEDDING_OPENAI_BASE_URL", base_url)
+    monkeypatch.setenv("EMBEDDING_OPENAI_MODEL", "embed-v1")
+    monkeypatch.setattr(direct_models, "_direct_tls_context", mock.Mock())
+    connection = {"secret_name": "embedding"}
+    if recorded_url is not None:
+        connection.update(type="direct", base_url=recorded_url)
+    report, _ = _call_component(
+        tmp_path,
+        modules,
+        mocks,
+        filenames=["a.json"],
+        embedding_params=embedding_params,
+        model_connections={"embedding": connection},
+    )
+    mocks["OpenAIEmbeddingParams"].assert_called_once_with(**(embedding_params or {}))
+    mocks["create_maas_client"].assert_not_called()
+    mocks["vector_store"].add_documents.assert_called_once_with(["chunk"])
+    client = mocks["OpenAIEmbeddingModel"].call_args.kwargs["client"]
+    with client:
+        assert str(client.base_url) == f"{base_url}/"
+    binding = json.loads(Path(report.path).read_text())["settings"]["embedding"]["binding"]
+    assert binding == {"type": "direct", "secret_name": "embedding", "base_url": base_url}

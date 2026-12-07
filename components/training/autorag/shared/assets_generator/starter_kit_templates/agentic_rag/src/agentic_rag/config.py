@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass, field
 from os import getenv
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 
 class GenerationConfig(TypedDict):
@@ -15,6 +15,7 @@ class GenerationConfig(TypedDict):
     max_completion_tokens: int
     language_code: str
     language_name: str
+    binding: NotRequired[dict[str, str]]
 
 
 class PromptConfig(TypedDict):
@@ -30,6 +31,8 @@ class EmbeddingConfig(TypedDict):
 
     model_id: str
     dimension: int
+    context_length: NotRequired[int]
+    binding: NotRequired[dict[str, str]]
 
 
 class RetrievalConfig(TypedDict):
@@ -137,6 +140,19 @@ class AgentConfig:
     maas_secret_name: str = ""
     db_secret_name: str = ""
 
+    embedding_binding: dict[str, str] = field(default_factory=dict)
+    generation_binding: dict[str, str] = field(default_factory=dict)
+    embedding_context_length: int | None = None
+
+    @property
+    def model_mode(self) -> str:
+        """Return the mode shared by both model bindings."""
+        embedding = self.embedding_binding.get("type", "maas")
+        generation = self.generation_binding.get("type", "maas")
+        if embedding != generation or embedding not in {"maas", "direct"}:
+            raise ValueError("Embedding and generation must select the same model mode.")
+        return embedding
+
     @classmethod
     def from_env(cls) -> "AgentConfig":
         """Load generated RAG settings."""
@@ -172,6 +188,9 @@ class AgentConfig:
                 language_name=generation["language_name"],
                 embedding_model_id=embedding["model_id"],
                 embedding_dimension=int(embedding["dimension"]),
+                embedding_context_length=embedding.get("context_length"),
+                embedding_binding=embedding.get("binding", {}),
+                generation_binding=generation.get("binding", {}),
                 provider_type=vector_store["provider_type"],
                 collection_name=vector_store["collection_name"],
                 retrieval_method=retrieval["method"],
@@ -200,6 +219,10 @@ class AgentConfig:
                 raise ValueError(f"Agent configuration requires a non-empty {name}")
         if min(config.max_completion_tokens, config.embedding_dimension, config.number_of_chunks) < 1:
             raise ValueError("Token limit, embedding dimension, and chunk count must be positive")
+        if config.model_mode == "direct" and (
+            type(config.embedding_context_length) is not int or config.embedding_context_length < 1
+        ):
+            raise ValueError("Direct models require a resolved embedding context length.")
         if not isinstance(config.enable_context_compression, bool):
             raise ValueError("Agent configuration requires a boolean enable_context_compression")
         return config
