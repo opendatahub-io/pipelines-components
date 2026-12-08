@@ -57,7 +57,8 @@ def documents_indexing_pipeline(
     pattern's indexing settings to a production corpus.
 
     Args:
-        maas_secret_name: MaaS Secret with MAAS_BASE_URL and MAAS_API_KEY. Leave empty in direct mode.
+        maas_secret_name: MaaS Secret with MAAS_BASE_URL and MAAS_API_KEY. Required for MaaS indexing.
+            Omit for direct indexing.
         embedding_model_secret_name: Direct embedding Secret with OPENAI_BASE_URL, OPENAI_MODEL,
             and optional OPENAI_API_KEY.
         generation_model_secret_name: Direct generation Secret for Neo4j graph extraction with
@@ -74,10 +75,11 @@ def documents_indexing_pipeline(
             leave empty to use the whole bucket. More than 10 fails the run.
         collection_name: Vector store collection to reuse (aligned with
             ``pattern.json`` ``settings.store_binding.collection_name``).
-            Omit to create a new collection.
+            Omit or pass an empty string to create a new collection.
         embedding_params: Dict passed to OpenAIEmbeddingParams (default: {}).
         foundation_model_id: Generation model used to rebuild Neo4j graph entities.
-            It is supplied by an optimized graph-mode pattern; ignored by non-Neo4j stores.
+            Required for direct Neo4j indexing. An optimized graph-mode pattern supplies it.
+            Omit or pass an empty string for vector indexing.
         foundation_model_params: Generation parameters (for example, ``temperature``
             and ``max_completion_tokens``) for Neo4j graph extraction. Supplied by an
             optimized graph-mode pattern; ignored by non-Neo4j stores.

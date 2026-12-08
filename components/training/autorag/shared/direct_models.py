@@ -96,7 +96,12 @@ def create_direct_client(role, *, expected_binding=None, expected_model_id=None,
     if expected_model_id is not None and expected_model_id != model_id:
         raise ValueError(f"{prefix}MODEL does not match the recorded {role} model ID.")
 
-    key = os.environ.get(prefix + "API_KEY", "").strip()
+    key_name = prefix + "API_KEY"
+    key = os.environ.get(key_name)
+    if key is not None:
+        key = key.strip()
+        if not key:
+            raise ValueError(f"{key_name} must contain an API key or be unset.")
 
     def authorize(request):
         # SDK copies and per-call headers share these hooks. Restrict authenticated

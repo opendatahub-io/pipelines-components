@@ -10,6 +10,8 @@ explore RAG configurations and identify the best performing parameter settings b
 The system integrates with MaaS (Models-as-a-Service) or direct OpenAI-compatible endpoints and a vector database (Milvus, PGVector, or Neo4j) for retrieval, producing optimized RAG patterns as artifacts that can be deployed and used for production RAG applications. Each optimized pattern contains a
 ``pattern.json`` (with deployment settings), executable notebooks, and evaluation results.
 
+The first task validates the model selection. MaaS mode requires a MaaS Secret and non-empty candidate lists for both roles. Direct mode requires an embedding Secret and a generation Secret.
+
 ## Inputs 📥
 
 | Parameter | Type | Default | Description |
@@ -20,7 +22,7 @@ The system integrates with MaaS (Models-as-a-Service) or direct OpenAI-compatibl
 | `input_data_secret_name` | `str` | `None` | Name of the Kubernetes secret holding S3-compatible credentials for input document data access. The following environment variables are required: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_ENDPOINT. AWS_DEFAULT_REGION is optional. |
 | `input_data_bucket_name` | `str` | `None` | S3 (or compatible) bucket name for the input documents. |
 | `db_secret_name` | `str` | `None` | Name of the database configuration secret. Set ``db_provider`` for DCH or shared PostgreSQL keys. Existing ``MILVUS_*``, ``PGVECTOR_*``, and ``NEO4J_*`` secrets remain supported. |
-| `maas_secret_name` | `str` | `""` | Name of the MaaS Secret (MAAS_BASE_URL, MAAS_API_KEY). Leave empty for direct mode. |
+| `maas_secret_name` | `str` | `""` | Name of the MaaS Secret (MAAS_BASE_URL, MAAS_API_KEY). Required for MaaS mode. Omit for direct mode. |
 | `embedding_models` | `Optional[list[str]]` | `None` | Embedding candidate IDs required for MaaS. Omit or pass an empty list for direct mode. |
 | `generation_models` | `Optional[list[str]]` | `None` | Generation candidate IDs required for MaaS. Omit or pass an empty list for direct mode. |
 | `input_data_keys` | `list[str]` | `[]` | Up to ten object-key prefixes for input documents in the input data bucket. Every location is discovered and merged into one deduplicated corpus. |

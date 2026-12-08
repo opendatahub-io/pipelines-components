@@ -184,6 +184,17 @@ def test_required_role_fields_are_checked(monkeypatch, mock_endpoints, role, suf
     assert mock_endpoints == []
 
 
+@pytest.mark.parametrize("value", ["", "  "], ids=["empty", "whitespace"])
+@pytest.mark.parametrize("role", ["embedding", "generation"])
+def test_direct_client_rejects_blank_api_key(monkeypatch, mock_endpoints, role, value):
+    """A supplied API key must contain a credential for either role."""
+    field = f"{role.upper()}_OPENAI_API_KEY"
+    monkeypatch.setenv(field, value)
+    with pytest.raises(ValueError, match=field):
+        create_direct_client(role)
+    assert mock_endpoints == []
+
+
 @pytest.mark.parametrize(
     "url", ["https://user:secret@host/v1", "https://host/v1?token=secret", "https://host/v1#secret", "http://host/v1"]
 )
@@ -375,8 +386,14 @@ def openshell_cli(tmp_path, monkeypatch):
             sys.modules.pop(name)
 
 
-@pytest.mark.parametrize("mode", ["direct", "maas"])
-def test_openshell_uses_selected_secrets_for_egress_and_launch(mode, tmp_path, monkeypatch, capsys, openshell_cli):
+@pytest.mark.parametrize(
+    ("mode", "embedding_key"),
+    [("direct", None), ("direct", ""), ("maas", None)],
+    ids=["direct-keyless", "direct-blank-key", "maas"],
+)
+def test_openshell_uses_selected_secrets_for_egress_and_launch(
+    mode, embedding_key, tmp_path, monkeypatch, capsys, openshell_cli
+):
     """Send credentials through stdin when starting or rotating either generated kit."""
     data = _pattern(mode, graph=True)
     ca = "-----BEGIN CERTIFICATE-----\nprivate-model-ca\n-----END CERTIFICATE-----\n"
@@ -387,6 +404,8 @@ def test_openshell_uses_selected_secrets_for_egress_and_launch(mode, tmp_path, m
             url = f"https://gateway.example:{port}/{role}/v1"
             data["settings"][role]["binding"]["base_url"] = url
             available[f"{role}-secret"] = {"OPENAI_BASE_URL": f"{url}/", "OPENAI_MODEL": MODEL_ID}
+        if embedding_key is not None:
+            available["embedding-secret"]["OPENAI_API_KEY"] = embedding_key
         available["generation-secret"]["OPENAI_API_KEY"] = TEST_KEY
     else:
         model_ports = [("maas.example", 443)]
@@ -464,7 +483,10 @@ def test_openshell_uses_selected_secrets_for_egress_and_launch(mode, tmp_path, m
         assert env["K8S_REVIEWER_TOKEN"] == "sandbox-test-credential"
         if mode == "direct":
             assert env["GENERATION_OPENAI_API_KEY"] == TEST_KEY
-            assert env["EMBEDDING_OPENAI_API_KEY"] == ""
+            if embedding_key is None:
+                assert "EMBEDDING_OPENAI_API_KEY" not in env
+            else:
+                assert env["EMBEDDING_OPENAI_API_KEY"] == embedding_key
             assert env["GENERATION_OPENAI_MODEL"] == MODEL_ID
             assert str(sandbox_dir / "model-trust") in env["SSL_CERT_DIR"].split(":")
             assert (sandbox_dir / "model-trust" / "ca.crt").read_text() == ca

@@ -85,7 +85,8 @@ Set database credentials in `.env` or the Kubernetes secret referenced by
 over database secret values. In MaaS mode, `maas_secret_name` supplies
 `MAAS_BASE_URL` and `MAAS_API_KEY`. In direct mode, `embedding_model_secret_name`
 and `generation_model_secret_name` supply `OPENAI_BASE_URL`, `OPENAI_MODEL`, and
-an optional `OPENAI_API_KEY` for each role. The CLI checks both Secrets against
+an optional `OPENAI_API_KEY` for each role. Provide a non-empty key or omit the
+field for endpoints that accept unauthenticated requests. The CLI checks both Secrets against
 `agent_config.json` and passes credentials through stdin during startup and
 token rotation. Set `OPENSHELL_MODEL_CA_BUNDLE` to a local PEM file for direct
 endpoints that use a private CA.

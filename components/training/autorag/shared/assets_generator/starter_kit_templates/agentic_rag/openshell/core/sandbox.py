@@ -166,7 +166,7 @@ def _model_connections(config: KitConfig, agent_config: dict) -> tuple[dict[str,
                 raise KitError(f"The {role} Secret model ID does not match agent_config.json.")
             if values.get("OPENAI_BASE_URL", "").rstrip("/") != binding["base_url"].rstrip("/"):
                 raise KitError(f"The {role} Secret URL does not match agent_config.json.")
-        env.update({f"{role.upper()}_{field}": values.get(field, "") for field in _DIRECT_FIELDS})
+        env.update({f"{role.upper()}_{field}": values[field] for field in _DIRECT_FIELDS if field in values})
         endpoints.append(_endpoint(binding["base_url"], role))
     return env, list(dict.fromkeys(endpoints))
 
@@ -433,6 +433,8 @@ def _agent_script(config: KitConfig, ctx: Context, api_url: str, reviewer_token:
         "PYTHONPATH": SANDBOX_PYTHONPATH,
     }
     lines = ["set -e"]
+    if "EMBEDDING_OPENAI_BASE_URL" in env:
+        lines.append("unset EMBEDDING_OPENAI_API_KEY GENERATION_OPENAI_API_KEY")
     for key, value in env.items():
         lines.append(f"export {key}={shlex.quote(value or '')}")
     if ctx.model_ca:

@@ -75,6 +75,9 @@ def documents_rag_optimization_pipeline(
     be deployed and used for production RAG applications. Each optimized pattern contains a
     ``pattern.json`` (with deployment settings), executable notebooks, and evaluation results.
 
+    The first task validates the model selection. MaaS mode requires a MaaS Secret and non-empty
+    candidate lists for both roles. Direct mode requires an embedding Secret and a generation Secret.
+
     Args:
         test_data_secret_name: Name of the Kubernetes secret holding S3-compatible credentials for
             test data access. The following environment variables are required:
@@ -88,7 +91,7 @@ def documents_rag_optimization_pipeline(
             AWS_DEFAULT_REGION is optional.
         input_data_bucket_name: S3 (or compatible) bucket name for the input documents.
         maas_secret_name: Name of the MaaS Secret (MAAS_BASE_URL, MAAS_API_KEY).
-            Leave empty for direct mode.
+            Required for MaaS mode. Omit for direct mode.
         db_secret_name: Name of the database configuration secret. Set ``db_provider``
             for DCH or shared PostgreSQL keys. Existing ``MILVUS_*``,
             ``PGVECTOR_*``, and ``NEO4J_*`` secrets remain supported.
