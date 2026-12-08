@@ -23,7 +23,9 @@ def documents_indexing(
     collection_name: Optional[str] = None,
     graph_extraction_config: Optional[dict] = None,
     db_provider: str = "",
-    model_connections: Optional[dict] = None,
+    maas_secret_name: str = "",
+    embedding_model_secret_name: str = "",
+    generation_model_secret_name: str = "",
 ):
     """Chunk, embed, and index extracted documents into a vector store.
 
@@ -77,8 +79,14 @@ def documents_indexing(
             ignored by other vector stores.
         db_provider: DCH provider: postgres (PGVector), milvus, or neo4j. Omit only
             for legacy provider-prefixed secrets.
-        model_connections: MaaS or direct model Secret references prepared by the indexing
-            pipeline. Endpoints and credentials come from the mounted Secrets.
+        maas_secret_name: MaaS Secret reference recorded in the report. Standalone MaaS callers
+            can omit it when ``MAAS_BASE_URL`` and ``MAAS_API_KEY`` are already mounted.
+        embedding_model_secret_name: Secret reference for the direct embedding model.
+            Required for direct indexing. Mount its ``OPENAI_BASE_URL``, ``OPENAI_MODEL``,
+            and optional ``OPENAI_API_KEY`` with the ``EMBEDDING_`` prefix.
+        generation_model_secret_name: Secret reference for the direct generation model.
+            Required for direct Neo4j indexing. Mount the same keys with the ``GENERATION_``
+            prefix. Omit for Milvus and PGVector.
 
     Environment variables (required):
         MaaS or role-specific OpenAI-compatible inference credentials. Plus the vector database
@@ -143,18 +151,13 @@ def documents_indexing(
     )
     from kfp_components.components.training.autorag.shared.model_selection import maas_binding, validate_model_selection
 
-    model_connections = model_connections or {}
-    maas_secret_name = model_connections.get("maas_secret_name", "")
-    embedding_binding = model_connections.get("embedding") or {}
-    generation_binding = model_connections.get("generation") or {}
-    direct = bool(embedding_binding or generation_binding)
+    direct = bool(embedding_model_secret_name or generation_model_secret_name)
     if not direct:
         maas_base_url, maas_api_key = os.environ["MAAS_BASE_URL"], os.environ["MAAS_API_KEY"]
     backend = normalize_connection(db_provider)
     generation_client = None
+    generation_binding = None
     if direct:
-        embedding_model_secret_name = embedding_binding.get("secret_name", "")
-        generation_model_secret_name = generation_binding.get("secret_name", "")
         mode = validate_model_selection(
             maas_secret_name, embedding_model_secret_name, generation_model_secret_name, graph=backend == "neo4j"
         )
@@ -171,8 +174,6 @@ def documents_indexing(
                 expected_model_id=foundation_model_id,
             )
             generation_binding = direct_binding(generation_url, generation_model_secret_name)
-        elif generation_binding:
-            raise ValueError("A direct generation connection must be omitted for vector indexing.")
     else:
         try:
             maas_client = create_maas_client(

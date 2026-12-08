@@ -775,16 +775,16 @@ class TestDocumentsIndexingHtmlReport:
 def test_dch_postgres_indexes_using_pgvector(tmp_path):
     """The embedded adapter feeds DCH PostgreSQL credentials into production indexing."""
     modules, mocks = _make_ai4rag_mocks()
-    report, _ = _call_component(tmp_path, modules, mocks, db_provider="postgres")
+    report, _ = _call_component(tmp_path, modules, mocks, db_provider="postgres", maas_secret_name="maas")
     mocks["get_vector_store_config"].assert_called_once_with("pgvector")
     settings = json.loads(Path(report.path).read_text())["settings"]
     assert settings["store_binding"]["provider_type"] == "pgvector"
+    assert settings["embedding"]["binding"]["secret_name"] == "maas"
 
 
 @pytest.mark.parametrize("embedding_params", [None, {"embedding_dimension": 2, "context_length": 4096}])
-@pytest.mark.parametrize("recorded_url", [None, "https://previous.example/v1"])
-def test_direct_indexing_uses_the_mounted_endpoint(tmp_path, monkeypatch, recorded_url, embedding_params):
-    """Use the URL from the Secret even when an older connection includes a different URL."""
+def test_direct_indexing_uses_the_mounted_endpoint(tmp_path, monkeypatch, embedding_params):
+    """Use the mounted URL for the embedding client and report binding."""
     from kfp_components.components.training.autorag.shared import direct_models
 
     modules, mocks = _make_ai4rag_mocks()
@@ -796,16 +796,13 @@ def test_direct_indexing_uses_the_mounted_endpoint(tmp_path, monkeypatch, record
     monkeypatch.setenv("EMBEDDING_OPENAI_BASE_URL", base_url)
     monkeypatch.setenv("EMBEDDING_OPENAI_MODEL", "embed-v1")
     monkeypatch.setattr(direct_models, "_direct_tls_context", mock.Mock())
-    connection = {"secret_name": "embedding"}
-    if recorded_url is not None:
-        connection.update(type="direct", base_url=recorded_url)
     report, _ = _call_component(
         tmp_path,
         modules,
         mocks,
         filenames=["a.json"],
         embedding_params=embedding_params,
-        model_connections={"embedding": connection},
+        embedding_model_secret_name="embedding",
     )
     mocks["OpenAIEmbeddingParams"].assert_called_once_with(**(embedding_params or {}))
     mocks["create_maas_client"].assert_not_called()

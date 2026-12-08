@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from kfp import dsl
 from kfp.kubernetes import use_secret_as_env
@@ -25,14 +25,53 @@ from kfp_components.components.training.autorag.shared.database_connection impor
 from kfp_components.components.training.autorag.shared.model_tasks import (
     MAAS_SECRET_KEYS,
     mount_direct_model,
-    validate_optimization_models,
 )
+from kfp_components.utils.consts import AUTORAG_IMAGE
 
 MAX_CPUS = "32"
 MAX_MEMORY = "64Gi"
 
 # Template name; Neo4j uses the -graph variant.
 PIPELINE_NAME = "documents-rag-optimization-pipeline"
+
+
+@dsl.component(base_image=AUTORAG_IMAGE, install_kfp_package=False)
+def validate_optimization_models(
+    maas_secret_name: str,
+    embedding_model_secret_name: str,
+    generation_model_secret_name: str,
+    embedding_models: Optional[list[str]] = None,
+    generation_models: Optional[list[str]] = None,
+) -> NamedTuple(
+    "OptimizationModels", [("mode", str), ("embedding_models", list[str]), ("generation_models", list[str])]
+):
+    """Validate optimization model inputs before document discovery.
+
+    Args:
+        maas_secret_name: MaaS Secret name for candidate-based optimization.
+        embedding_model_secret_name: Secret name for the direct embedding model.
+        generation_model_secret_name: Secret name for the direct generation model.
+        embedding_models: Embedding candidate IDs required for MaaS.
+        generation_models: Generation candidate IDs required for MaaS.
+
+    Returns:
+        Named tuple containing the selected ``mode`` (``maas`` or ``direct``),
+        the validated ``embedding_models`` and the validated ``generation_models``.
+        Both candidate lists are empty in direct mode.
+    """
+    from kfp_components.components.training.autorag.shared.model_selection import (
+        validate_candidates,
+        validate_model_selection,
+    )
+
+    direct = (
+        validate_model_selection(maas_secret_name, embedding_model_secret_name, generation_model_secret_name) != "maas"
+    )
+    return (
+        "direct" if direct else "maas",
+        validate_candidates("embedding_models", embedding_models, direct=direct),
+        validate_candidates("generation_models", generation_models, direct=direct),
+    )
 
 
 @dsl.pipeline(

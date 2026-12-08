@@ -214,11 +214,12 @@ def test_notebook_setup_and_wrappers(tmp_path, monkeypatch, mock_endpoints, mode
     from ai4rag.rag import vector_store
     from ai4rag.rag.vector_store import neo4j
     from ai4rag.rag.vector_store.config import Neo4jConfig
-    from openai import OpenAI
+    from openai import APIConnectionError, OpenAI
 
     graph = template.startswith("mass_")
     data = _pattern(mode, graph)
     if mode == "direct":
+        monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", f"X-Ambient-Token: {AMBIENT_KEY}")
         for role in ("embedding", "generation"):
             data["settings"][role]["model_id"] = f"original-{role}"
             data["settings"][role]["binding"]["base_url"] = f"https://original.example/{role}/v1"
@@ -248,7 +249,15 @@ def test_notebook_setup_and_wrappers(tmp_path, monkeypatch, mock_endpoints, mode
             exec(compiled, context)
     embedding = context["embedding_model"]
     assert embedding.model_id == MODEL_ID and embedding.params.context_length == 4096
-    headers = {"Authorization": "Bearer caller-supplied-test-token"} if mode == "direct" else None
+    headers = (
+        {
+            "Authorization": "Bearer caller-supplied-test-token",
+            "OpenAI-Organization": AMBIENT_KEY,
+            "OpenAI-Project": AMBIENT_KEY,
+        }
+        if mode == "direct"
+        else None
+    )
     embedding.client.embeddings.create(model=MODEL_ID, input="test", extra_headers=headers)
     roles = {"embedding"}
     if template != "maas_indexing":
@@ -260,7 +269,12 @@ def test_notebook_setup_and_wrappers(tmp_path, monkeypatch, mock_endpoints, mode
         )
         assert (embedding.client is generation.client) == (mode == "maas")
     if mode == "direct":
-        assert type(embedding.client) is OpenAI
+        assert isinstance(embedding.client, OpenAI)
+        with pytest.raises(APIConnectionError) as failure:
+            embedding.client.with_options(base_url="https://gateway.example/other/v1", max_retries=0).embeddings.create(
+                model=MODEL_ID, input="test"
+            )
+        assert "outside the configured direct embedding endpoint" in str(failure.value.__cause__)
         _assert_direct_requests(mock_endpoints, roles)
     assert TEST_KEY not in path.read_text() and AMBIENT_KEY not in path.read_text()
 
@@ -560,7 +574,9 @@ def test_indexing_reports_the_graph_collection_and_both_bindings(tmp_path, monke
     from kfp.dsl import Artifact
     from kfp_components.components.data_processing.autorag.documents_indexing.component import documents_indexing
     from kfp_components.components.training.autorag.shared.model_selection import bind_pattern_models
-    from kfp_components.components.training.autorag.shared.model_tasks import validate_indexing_models
+    from kfp_components.pipelines.data_processing.autorag.documents_indexing_pipeline.pipeline import (
+        validate_indexing_models,
+    )
 
     monkeypatch.setenv("NEO4J_URI", "neo4j+s://neo4j.example")
     monkeypatch.setenv("NEO4J_PASSWORD", "db-test-credential")
@@ -597,7 +613,8 @@ def test_indexing_reports_the_graph_collection_and_both_bindings(tmp_path, monke
     parameters = pattern_data["indexing"]["pipeline_spec"]["parameters"]
     parameters.update(foundation_model_params={"temperature": 0.2}, graph_extraction_config={"mode": "constrained"})
     bindings = {"type": "direct", **{role: data[role]["binding"] for role in ("embedding", "generation")}}
-    bind_pattern_models(pattern_data, bindings, "database")
+    bind_pattern_models(pattern_data, bindings)
+    assert "inference" not in pattern_data
     assert "embedding_model_base_url" not in parameters
     assert "generation_model_base_url" not in parameters
     extracted = tmp_path / "extracted"
@@ -605,25 +622,29 @@ def test_indexing_reports_the_graph_collection_and_both_bindings(tmp_path, monke
     (extracted / "doc.json").write_text("{}")
     report = Artifact(uri=str(tmp_path / "report.json"))
     html = Artifact(uri=str(tmp_path / "report.html"))
-    mode, connections, *_ = validate_indexing_models.python_func(
+    embedding_secret = parameters["embedding_model_secret_name"]
+    generation_secret = parameters["generation_model_secret_name"]
+    mode, _, _, _, _, collection_name, foundation_model_id = validate_indexing_models.python_func(
         maas_secret_name="",
-        embedding_model_secret_name=parameters["embedding_model_secret_name"],
-        generation_model_secret_name=parameters["generation_model_secret_name"],
+        embedding_model_secret_name=embedding_secret,
+        generation_model_secret_name=generation_secret,
         embedding_model_id=MODEL_ID,
         foundation_model_id=MODEL_ID,
         db_provider="neo4j",
+        collection_name="production",
     )
     assert mode == "direct-graph"
     documents_indexing.python_func(
         embedding_model_id=MODEL_ID,
-        foundation_model_id=MODEL_ID,
-        model_connections=connections,
+        foundation_model_id=foundation_model_id,
+        embedding_model_secret_name=embedding_secret,
+        generation_model_secret_name=generation_secret,
         embedding_params=data["embedding"]["embedding_params"],
         foundation_model_params={"temperature": 0.2},
         extracted_text=Artifact(uri=str(extracted)),
         indexing_report=report,
         indexing_report_html=html,
-        collection_name="production",
+        collection_name=collection_name,
         db_provider="neo4j",
         graph_extraction_config={"mode": "constrained"},
     )

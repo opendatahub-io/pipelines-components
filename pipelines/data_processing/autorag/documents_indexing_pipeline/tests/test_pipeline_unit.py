@@ -287,6 +287,8 @@ def test_indexing_branch_secret_contract(tmp_path):
         ("embedding_params", "STRUCT"),
         ("foundation_model_params", "STRUCT"),
         ("graph_extraction_config", "STRUCT"),
+        ("collection_name", "STRING"),
+        ("foundation_model_id", "STRING"),
     ):
         param = root_params[name]
         assert param["isOptional"] and "defaultValue" not in param
@@ -300,7 +302,8 @@ def test_indexing_branch_secret_contract(tmp_path):
         "embedding_params",
         "foundation_model_params",
         "graph_extraction_config",
-        "model_connections",
+        "collection_name",
+        "foundation_model_id",
     ):
         assert branch_inputs[f"pipelinechannel--validate-indexing-models-{name}"]["taskOutputParameter"] == {
             "producerTask": "validate-indexing-models",
@@ -313,6 +316,7 @@ def test_indexing_branch_secret_contract(tmp_path):
         "outputArtifactKey": "extracted_text",
         "producerTask": "text-extraction",
     }
+    model_secret_inputs = {"maas_secret_name", "embedding_model_secret_name", "generation_model_secret_name"}
     for component, task, roles in (
         ("comp-condition-2", "documents-indexing", ()),
         ("comp-condition-3", "documents-indexing-2", ("EMBEDDING", "GENERATION")),
@@ -320,6 +324,14 @@ def test_indexing_branch_secret_contract(tmp_path):
     ):
         task_inputs = spec["components"][component]["dag"]["tasks"][task]["inputs"]
         assert task_inputs["artifacts"]["extracted_text"] == {"componentInputArtifact": extracted_text_input}
+        for name in ("collection_name", "foundation_model_id"):
+            assert task_inputs["parameters"][name] == {
+                "componentInputParameter": f"pipelinechannel--validate-indexing-models-{name}"
+            }
+        secret_names = {f"{role.lower()}_model_secret_name" for role in roles} if roles else {"maas_secret_name"}
+        assert {name: source for name, source in task_inputs["parameters"].items() if name in model_secret_inputs} == {
+            name: {"componentInputParameter": f"pipelinechannel--{name}"} for name in secret_names
+        }
         env = {
             item["envVar"]: mount["optional"]
             for mount in executors[f"exec-{task}"]["secretAsEnv"]

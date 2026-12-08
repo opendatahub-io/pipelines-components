@@ -44,9 +44,6 @@ The bundled `uv.lock` matches the ai4rag release in the AutoRAG images. Validate
 an extracted kit with `uv lock --check` and `uv sync --locked`. The OpenShell
 Containerfile exports dependencies from the lockfile.
 
-The shared ADR covers direct model endpoints and the deployment handoff.
-[ODH-ADR-0008](https://github.com/LukaszCmielowski/architecture-decision-records/blob/autox_3.7_refresh/architecture-decision-records/autorag/ODH-ADR-0008-openai-compatible-model-support.md)
-
 ## Verification
 
 The regular Python 3.11 component suites mock ai4rag. Run the optional generator

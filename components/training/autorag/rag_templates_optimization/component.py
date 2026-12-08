@@ -300,7 +300,7 @@ def rag_templates_optimization(
                     "graph_extraction"
                 ]
 
-            bind_pattern_models(pattern_data, bindings, db_secret_name)
+            bind_pattern_models(pattern_data, bindings)
 
             # Neo4j patterns build and query a knowledge graph, rather than a
             # plain embedding index.  Their notebooks therefore need the graph

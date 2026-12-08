@@ -15,9 +15,9 @@ Discovers documents from object storage, extracts text, and indexes chunks into 
 | `input_data_secret_name` | `str` | `None` | Name of the secret with S3 credentials for input data ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_S3_ENDPOINT", "AWS_DEFAULT_REGION"). |
 | `input_data_bucket_name` | `str` | `None` | Name of the S3 bucket containing input data. |
 | `input_data_keys` | `Optional[list[str]]` | `None` | Paths to folders with input documents within bucket, 1-10 of them. Every one is discovered and merged into a single corpus deduplicated by object key; leave empty to use the whole bucket. More than 10 fails the run. |
-| `collection_name` | `str` | `""` | Vector store collection to reuse (aligned with ``pattern.json`` ``settings.store_binding.collection_name``). Omit or pass an empty string to create a new collection. |
+| `collection_name` | `Optional[str]` | `None` | Vector store collection to reuse (aligned with ``pattern.json`` ``settings.store_binding.collection_name``). Omit or pass an empty string to create a new collection. |
 | `embedding_params` | `Optional[dict]` | `None` | Dict passed to OpenAIEmbeddingParams (default: {}). |
-| `foundation_model_id` | `str` | `""` | Generation model used to rebuild Neo4j graph entities. Required for direct Neo4j indexing. An optimized graph-mode pattern supplies it. Omit or pass an empty string for vector indexing. |
+| `foundation_model_id` | `Optional[str]` | `None` | Generation model used to rebuild Neo4j graph entities. Required for direct Neo4j indexing. An optimized graph-mode pattern supplies it. Omit or pass an empty string for vector indexing. |
 | `foundation_model_params` | `Optional[dict]` | `None` | Generation parameters (for example, ``temperature`` and ``max_completion_tokens``) for Neo4j graph extraction. Supplied by an optimized graph-mode pattern; ignored by non-Neo4j stores. |
 | `chunking_method` | `str` | `recursive` | Chunking method (e.g. "recursive"). |
 | `chunk_size` | `int` | `1024` | Maximum chunk size in tokens (128--1024). |
@@ -70,8 +70,3 @@ Discovers documents from object storage, extracts text, and indexes chunks into 
 
 Set `db_provider` to `postgres`, `milvus`, or `neo4j` alongside `db_secret_name`.
 See the [connection contract and property mapping](../../../../components/training/autorag/shared/README.md).
-
-## Model connections
-
-The shared ADR covers the direct Secret format and deployment handoff.
-[ODH-ADR-0008](https://github.com/LukaszCmielowski/architecture-decision-records/blob/autox_3.7_refresh/architecture-decision-records/autorag/ODH-ADR-0008-openai-compatible-model-support.md)

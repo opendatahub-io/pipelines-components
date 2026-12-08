@@ -25,6 +25,10 @@ files:
   # wrapped in try/except and falls back to object where AutoGluon is absent.
   "components/**/shared/mlflow_callbacks.py":
     - autogluon
+  # SDK annotations are imported under TYPE_CHECKING.
+  "components/training/autorag/shared/direct_models.py":
+    - httpx
+    - openai
   "pipelines/**/tests/*":
     - tests
   # Allow pipelines to import the repo package at module scope

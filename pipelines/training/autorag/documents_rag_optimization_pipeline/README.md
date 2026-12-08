@@ -80,33 +80,45 @@ Besides RAG pattern and data artifacts below, each run publishes:
 | `rag-templates-optimization` | `component_status` | `component_status.json` | Stage progress for RAG template optimization (including sub-steps). |
 | `rag-templates-optimization` | `leaderboard` | `*.html` | Leaderboard HTML comparing optimized RAG patterns. |
 
-Example artifact-store layout (task folder names are kebab-case):
+Example artifact-store layout for MaaS runs:
 
 ```text
 <pipeline_name>/<run_id>/
-├── publish-component-stage-map/<task_id>/component_stage_map/component_stage_map.json
-├── documents-discovery/<task_id>/component_status/component_status.json
-├── text-extraction/<task_id>/component_status/component_status.json
-├── search-space-preparation/<task_id>/component_status/component_status.json
-├── rag-templates-optimization/<task_id>/component_status/component_status.json
-└── rag-templates-optimization/<task_id>/leaderboard_html/<leaderboard>.html
+├── publish-component-stage-map/<artifact_uuid>/component_stage_map/component_stage_map.json
+├── documents-discovery/<artifact_uuid>/component_status/component_status.json
+├── text-extraction/<artifact_uuid>/component_status/component_status.json
+├── search-space-preparation/<artifact_uuid>/component_status/component_status.json
+├── rag-templates-optimization/<artifact_uuid>/component_status/component_status.json
+└── rag-templates-optimization/<artifact_uuid>/leaderboard_html/<leaderboard>.html
 ```
 
 See [AutoRAG training components README](../../../components/training/autorag/README.md) for JSON field details.
 
 #### Dashboard join keys
 
-Dashboards join the static map (`component_stage_map.json`) to live progress (`component_status.json`) using **snake_case component ids**, not KFP task names:
+Dashboards match `components[].id` in the stage map to `component_id` in live progress
+and use each stage's `id` to match individual stages.
 
 | Layer | Naming | Documents discovery example |
 | ----- | ------ | --------------------------- |
 | Template `components[].id` | snake_case | `documents_discovery` |
 | Runtime `component_status.json` → `component_id` | snake_case | `documents_discovery` |
-| KFP root DAG task id (compiled YAML) | kebab-case | `documents-discovery` |
+| Published `components[].task_id` (compiled KFP task name) | kebab-case | `documents-discovery` |
 | KFP output parameter | snake_case | `component_status` |
 | Artifact file | snake_case | `component_status.json` |
 
-Use `component_id` (and stage `id` fields inside each file) to correlate artifacts. KFP task names are only for locating artifact paths in the store.
+The stage map publishes `model_mode` (`maas` or `direct`) and the active KFP task
+name in each component's `task_id`. Use that name as the task directory for
+status, patterns, notebooks, and starter-kit artifacts. For older stage maps
+without `task_id`, derive the task name by converting `components[].id` to kebab-case.
+
+| Component ID | MaaS task ID | Direct task ID |
+| ------------ | ------------ | -------------- |
+| `search_space_preparation` | `search-space-preparation` | `search-space-preparation-2` |
+| `rag_templates_optimization` | `rag-templates-optimization` | `rag-templates-optimization-2` |
+
+Direct mode omits `models_pre_selector` from the stage map and removes model
+pre-selection from the pipeline description.
 
 Canonical component ids are defined in the pipeline JSON templates under
 [`run_status_templates/pipelines/`](../../../components/training/autorag/shared/run_status_templates/pipelines/)
@@ -214,8 +226,3 @@ parameter values to create RAG Patterns.
 
 Set `db_provider` to `postgres`, `milvus`, or `neo4j` alongside `db_secret_name`.
 See the [connection contract and property mapping](../../../../components/training/autorag/shared/README.md).
-
-## Model connections
-
-The shared ADR covers the direct Secret format and deployment handoff.
-[ODH-ADR-0008](https://github.com/LukaszCmielowski/architecture-decision-records/blob/autox_3.7_refresh/architecture-decision-records/autorag/ODH-ADR-0008-openai-compatible-model-support.md)

@@ -1,8 +1,10 @@
 """Model-selection validation for AutoRAG pipeline submissions."""
 
 import pytest
-from kfp_components.components.training.autorag.shared.model_tasks import (
+from kfp_components.pipelines.data_processing.autorag.documents_indexing_pipeline.pipeline import (
     validate_indexing_models,
+)
+from kfp_components.pipelines.training.autorag.documents_rag_optimization_pipeline.pipeline import (
     validate_optimization_models,
 )
 
@@ -40,13 +42,8 @@ def test_valid_optimization_modes():
 def test_valid_legacy_indexing(monkeypatch):
     """Existing MaaS vector submissions resolve without binding inputs."""
     monkeypatch.setenv("MILVUS_URI", "https://milvus.example")
-    mode, connections, prefixes, embedding_params, foundation_model_params, graph_config = (
-        validate_indexing_models.python_func("maas", "", "", "embed", "")
-    )
-    assert mode == "maas"
-    assert connections == {"maas_secret_name": "maas"}
-    assert prefixes == []
-    assert embedding_params == foundation_model_params == graph_config == {}
+    result = validate_indexing_models.python_func("maas", "", "", "embed", "")
+    assert result == ("maas", [], {}, {}, {}, "", "")
 
 
 def test_indexing_rejects_direct_modes_with_the_wrong_secret_count(monkeypatch):

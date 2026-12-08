@@ -30,7 +30,9 @@ Individual document failures (corrupt JSON, chunking errors) are recorded in the
 | `collection_name` | `Optional[str]` | `None` | Vector store collection to reuse (matches ``pattern.json`` ``settings.store_binding.collection_name``). Omit to create a new collection. |
 | `graph_extraction_config` | `Optional[dict]` | `None` | Neo4j graph-extraction settings from an optimized pattern. Requires ``foundation_model_id`` when indexing into Neo4j; ignored by other vector stores. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. Omit only for legacy provider-prefixed secrets. |
-| `model_connections` | `Optional[dict]` | `None` | MaaS or direct model Secret references prepared by the indexing pipeline. Endpoints and credentials come from the mounted Secrets. |
+| `maas_secret_name` | `str` | `""` | MaaS Secret reference recorded in the report. Standalone MaaS callers can omit it when ``MAAS_BASE_URL`` and ``MAAS_API_KEY`` are already mounted. |
+| `embedding_model_secret_name` | `str` | `""` | Secret reference for the direct embedding model. Required for direct indexing. Mount its ``OPENAI_BASE_URL``, ``OPENAI_MODEL``, and optional ``OPENAI_API_KEY`` with the ``EMBEDDING_`` prefix. |
+| `generation_model_secret_name` | `str` | `""` | Secret reference for the direct generation model. Required for direct Neo4j indexing. Mount the same keys with the ``GENERATION_`` prefix. Omit for Milvus and PGVector. |
 
 ## Usage Examples 🧪
 

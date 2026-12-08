@@ -85,9 +85,7 @@ def _create_starter_kit_mapping(output_data: dict[str, Any]) -> dict[str, str]:
     mapping["__COLLECTION_NAME__"] = _value(vs.get("collection_name"))
 
     indexing_params = output_data.get("indexing", {}).get("pipeline_spec", {}).get("parameters", {})
-    runtime = output_data.get("inference", {}).get("runtime_spec", {})
-    connections = runtime.get("connections", {})
-    secrets = {"db_secret_name": connections.get("db_secret_name") or indexing_params.get("db_secret_name") or ""}
+    secrets = {"db_secret_name": _value(indexing_params.get("db_secret_name"))}
     if mode == "direct":
         secrets.update(
             {
@@ -96,9 +94,7 @@ def _create_starter_kit_mapping(output_data: dict[str, Any]) -> dict[str, str]:
             }
         )
     else:
-        secrets["maas_secret_name"] = (
-            connections.get("maas_secret_name") or indexing_params.get("maas_secret_name") or ""
-        )
+        secrets["maas_secret_name"] = _value(indexing_params.get("maas_secret_name"))
     mapping["__MAAS_SECRET_NAME__"] = secrets.get("maas_secret_name", "")
     mapping["__DB_SECRET_NAME__"] = secrets["db_secret_name"]
     mapping['  __SECRET_REFERENCES__: ""'] = "\n".join(

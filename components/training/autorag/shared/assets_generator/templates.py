@@ -1,48 +1,13 @@
 import json
 import warnings
 from importlib.resources import files
-from inspect import getsource
 from pathlib import Path
 from typing import Any
 
 from kfp_components.components.training.autorag.shared.assets_generator.notebook import Notebook
-from kfp_components.components.training.autorag.shared.direct_models import _direct_tls_context
 from kfp_components.components.training.autorag.shared.model_selection import pattern_model_mode
 
 _SHARED = "kfp_components.components.training.autorag.shared"
-_NOTEBOOK_CLIENT_SOURCE = """\
-def create_direct_client(role):
-    prefix = f"{role.upper()}_OPENAI_"
-    url_name = prefix + "BASE_URL"
-    base_url = os.environ[url_name]
-    ensure_safe_url(base_url, context=url_name)
-
-    key_name = prefix + "API_KEY"
-    api_key = os.getenv(key_name)
-    if api_key is not None:
-        api_key = api_key.strip()
-        if not api_key:
-            raise ValueError(f"{key_name} must contain an API key or be unset.")
-
-    def authorize(request):
-        request.headers.pop("Authorization", None)
-        if api_key is not None:
-            request.headers["Authorization"] = f"Bearer {api_key}"
-        return request
-
-    # The SDK requires a placeholder when the endpoint accepts unauthenticated requests.
-    return OpenAI(
-        base_url=base_url,
-        api_key=api_key or "unused-for-unauthenticated-endpoints",
-        admin_api_key="",
-        organization="",
-        project="",
-        http_client=DefaultHttpxClient(
-            verify=_direct_tls_context(),
-            follow_redirects=False,
-            auth=authorize,
-        ),
-    )"""
 
 
 def shared_module_source(name: str) -> str:
@@ -62,19 +27,7 @@ def _model_setup(notebook_template: str, settings: dict[str, Any]) -> dict[str, 
             "Add private CA certificates to the workbench trust store or set `SSL_CERT_FILE`.",
             "",
         ]
-        code = [
-            "import os",
-            "import ssl",
-            "from pathlib import Path",
-            "",
-            "from ai4rag.utils.network import ensure_safe_url",
-            "from openai import DefaultHttpxClient, OpenAI",
-            "",
-            getsource(_direct_tls_context).strip(),
-            "",
-            _NOTEBOOK_CLIENT_SOURCE,
-            "",
-        ]
+        code = [shared_module_source("direct_models").strip(), ""]
         for role in roles:
             prefix = f"{role.upper()}_OPENAI_"
             secret_name = settings[role]["binding"]["secret_name"]
@@ -82,12 +35,7 @@ def _model_setup(notebook_template: str, settings: dict[str, Any]) -> dict[str, 
                 f"- `{prefix}BASE_URL`, `{prefix}MODEL`, and optional `{prefix}API_KEY` from "
                 f"a workbench connection such as Secret `{secret_name}`."
             )
-            code.extend(
-                [
-                    f"{role}_client = create_direct_client({role!r})",
-                    f"{role}_model_id = os.environ[{prefix + 'MODEL'!r}]",
-                ]
-            )
+            code.append(f"{role}_client, {role}_model_id, _ = create_direct_client({role!r})")
     else:
         instructions = [
             "Set `MAAS_BASE_URL` and `MAAS_API_KEY` for OpenShift AI Models-as-a-Service (MaaS)",
