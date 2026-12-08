@@ -26,9 +26,8 @@ deployment settings), executable notebooks, and evaluation results.
 | `input_data_keys` | `list[str]` | `[]` | Up to ten object-key prefixes for input documents in the input data bucket. Every location is discovered and merged into one deduplicated corpus. |
 | `optimization_metric` | `str` | `overall_score` | Quality metric used to rank RAG patterns. Use an evaluator-qualified value such as ``"unitxt:faithfulness"``, ``"ragas:context_precision"``, or ``"custom:overall_score"`` (default). The ``speed`` preset supports Unitxt and custom metrics; ``balanced`` also supports RAGAS metrics. ``custom:overall_score`` aggregates Unitxt outputs for ``speed`` and Unitxt plus RAGAS outputs for ``balanced``. |
 | `optimization_max_rag_patterns` | `int` | `5` | Maximum number of optimization iterations and published RAG patterns (4-10, default 5). |
-| `preset` | `str` | `speed` | Extraction and optimization quality tier. "speed" (default) uses recursive chunking, no table structure parsing, and no contextual enrichment. "balanced" enables Docling table layout parsing, hybrid chunking, and LLM contextual enrichment. Orthogonal to ``gpu_acceleration``. |
+| `preset` | `str` | `speed` | Pipeline quality tier. "speed" (default) uses recursive chunking, no table structure parsing, and no contextual enrichment. "balanced" enables Docling table layout parsing, hybrid chunking, and LLM contextual enrichment. Both presets use the same resource tier. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. Required for DCH and shared PostgreSQL secrets. Omit for legacy prefixed secrets. |
-| `gpu_acceleration` | `bool` | `False` | When True, run Docling text extraction on one NVIDIA GPU. Only the extraction task requests ``nvidia.com/gpu``. Defaults to False (CPU extraction) and works with either quality preset. The pipeline saves this choice as the indexing default in ``pattern.json``. |
 
 ## Metadata 🗂️
 
@@ -63,45 +62,6 @@ deployment settings), executable notebooks, and evaluation results.
     - Mateusz-Switala
 
 <!-- custom-content -->
-
-### Text extraction resources
-
-| Mode | CPU request | Host memory request | GPU request |
-| --- | --- | --- | --- |
-| CPU (default) | 4 CPUs | 16 GiB | 0 |
-| GPU (`gpu_acceleration=true`) | 4 CPUs | 16 GiB | 1 `nvidia.com/gpu` |
-
-Both modes have limits of 32 CPUs and 64 GiB of host memory. GPU memory depends
-on the NVIDIA device assigned to the pod.
-
-### CUDA image build
-
-The training image uses the Red Hat CUDA 13.0 / PyTorch 2.15 base image.
-`requirements-gpu.txt` pins Torch, TorchVision, and Triton from the CUDA Torch
-2.15 index and references ONNX Runtime GPU 1.25 wheels directly. AutoRAG's
-ai4rag 0.27 dependency expects ONNX Runtime 1.25, and the Torch 2.15 index starts
-at 1.26. The CUDA base and GPU wheels are published for Linux AMD64 and ARM64.
-
-The application `requirements.txt` installs AutoRAG and its other dependencies
-from the RHOAI CPU Torch 2.15 index. It omits the packages supplied by the GPU
-lockfile. The installs use `--no-deps` to preserve the locked versions. The
-image build checks CUDA support without requiring a GPU on the build worker.
-
-Regenerate the application lockfile with:
-
-```bash
-make pipeline-requirements PIPELINE=pipelines/training/autorag/documents_rag_optimization_pipeline
-```
-
-To regenerate the GPU lockfile, run this from the pipeline directory.
-
-```bash
-uv pip compile requirements-gpu.in --no-deps --generate-hashes --emit-index-url \
-  --no-header --universal --python-version 3.12 --output-file requirements-gpu.txt
-```
-
-The CUDA package index URL ends in `/simple`. The `/simple/torch/` URL is only
-the package listing for Torch. The inference image uses its own CPU requirements.
 
 ### Progress and dashboard artifacts
 

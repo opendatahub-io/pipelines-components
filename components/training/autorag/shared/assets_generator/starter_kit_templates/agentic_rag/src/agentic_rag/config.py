@@ -56,6 +56,13 @@ class AgenticConfig(TypedDict):
     enable_context_compression: bool
 
 
+class SecretConfig(TypedDict):
+    """Kubernetes Secrets with the MaaS and database credentials."""
+
+    maas_secret_name: str
+    db_secret_name: str
+
+
 class AgentConfigData(TypedDict):
     """Expected structure of the generated agent_config.json."""
 
@@ -66,6 +73,7 @@ class AgentConfigData(TypedDict):
     retrieval: RetrievalConfig
     agentic: AgenticConfig
     vector_store: VectorStoreConfig
+    secrets: SecretConfig
 
 
 def _load_agent_config() -> AgentConfigData:
@@ -126,6 +134,8 @@ class AgentConfig:
 
     template_id: str = "agentic_rag"
     graph_retrieval: dict[str, int | bool] = field(default_factory=dict)
+    maas_secret_name: str = ""
+    db_secret_name: str = ""
 
     @classmethod
     def from_env(cls) -> "AgentConfig":
@@ -138,6 +148,7 @@ class AgentConfig:
             retrieval = file_config["retrieval"]
             agentic = file_config.get("agentic", {"enable_context_compression": True})
             vector_store = file_config["vector_store"]
+            secrets = file_config.get("secrets") or {}
             from ai4rag.rag.template.registry import get_template_spec
             from ai4rag.rag.vector_store.neo4j import Neo4jGraphRetrievalConfig
 
@@ -170,6 +181,8 @@ class AgentConfig:
                 ranker_k=int(retrieval["ranker_k"]) if retrieval["ranker_k"] is not None else None,
                 ranker_alpha=float(retrieval["ranker_alpha"]) if retrieval["ranker_alpha"] is not None else None,
                 enable_context_compression=agentic["enable_context_compression"],
+                maas_secret_name=str(secrets.get("maas_secret_name") or ""),
+                db_secret_name=str(secrets.get("db_secret_name") or ""),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"Invalid agent configuration: {exc}") from exc

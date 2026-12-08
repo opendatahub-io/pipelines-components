@@ -652,8 +652,6 @@ class TestRagTemplatesOptimizationRun:
             "data/manuals/",
         ]
         assert pattern_json["indexing"]["pipeline_spec"]["pipeline_name"] == "documents-indexing-pipeline"
-        assert pattern_json["indexing"]["pipeline_spec"]["parameters"]["preset"] == "speed"
-        assert pattern_json["indexing"]["pipeline_spec"]["parameters"]["gpu_acceleration"] is False
         assert pattern_json["indexing"]["pipeline_spec"]["parameters"]["foundation_model_id"] == "fm-0"
         assert pattern_json["indexing"]["pipeline_spec"]["parameters"]["foundation_model_params"] == {
             "temperature": 0.2,
@@ -878,7 +876,7 @@ class TestRagTemplatesOptimizationRun:
     def test_indexing_blueprint_preserves_extraction_settings_and_input_data_keys(
         self, tmp_path, preset, language_code
     ):
-        """Deployment retains the extraction preset, GPU choice, OCR language and every document location.
+        """Deployment retains the extraction preset, OCR language and every document location.
 
         The notebook is the manual route to the same corpus the pipeline built,
         so dropping locations here would silently produce a smaller index.
@@ -909,16 +907,12 @@ class TestRagTemplatesOptimizationRun:
                 leaderboard=leaderboard_html,
                 input_data_keys=keys,
                 preset=preset,
-                gpu_acceleration=True,
             )
 
         pattern_json = json.loads((Path(rag_patterns.path) / "pattern_a" / "pattern.json").read_text(encoding="utf-8"))
-        indexing_spec = pattern_json["indexing"]["pipeline_spec"]
-        assert indexing_spec["parameters"]["input_data_keys"] == keys
-        assert indexing_spec["parameters"]["preset"] == preset
-        assert indexing_spec["parameters"]["gpu_acceleration"] is True
-        assert indexing_spec["parameters"]["ocr_lang"] == language_code
-        assert "gpu_acceleration" in indexing_spec["overrides_allowed"]
+        assert pattern_json["indexing"]["pipeline_spec"]["parameters"]["input_data_keys"] == keys
+        assert pattern_json["indexing"]["pipeline_spec"]["parameters"]["preset"] == preset
+        assert pattern_json["indexing"]["pipeline_spec"]["parameters"]["ocr_lang"] == language_code
 
         indexing_notebook_call = next(
             call for call in mocks.generate_notebook_from_template.call_args_list if call.args[0] == "maas_indexing"

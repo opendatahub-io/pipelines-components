@@ -85,6 +85,10 @@ class TestGenerateStarterKit:
                 "provider_type": "milvus",
                 "collection_name": "test_collection",
             }
+            assert agent_config["secrets"] == {
+                "maas_secret_name": "maas-connection",
+                "db_secret_name": "vector-db-connection",
+            }
 
     def test_pgvector_provider_is_written_to_config(self, tmp_path):
         data = {**_SAMPLE_PATTERN_DATA}
