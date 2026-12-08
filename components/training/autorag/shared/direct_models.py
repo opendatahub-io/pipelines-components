@@ -2,18 +2,12 @@
 
 import os
 import ssl
-from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-if TYPE_CHECKING:
-    from httpx import Request, Response
-    from openai import APIStatusError, OpenAI
 
-
-def validate_direct_base_url(base_url: object, role: str) -> str:
+def validate_direct_base_url(base_url, role):
     """Validate a complete API base URL without exposing the supplied value."""
     from ai4rag.utils.network import ensure_safe_url
 
@@ -41,13 +35,13 @@ def validate_direct_base_url(base_url: object, role: str) -> str:
     return base_url.rstrip("/")
 
 
-def direct_binding(base_url: str, secret_name: str) -> dict[str, str]:
+def direct_binding(base_url, secret_name):
     """Return the public binding fields for a direct model."""
     return {"type": "direct", "base_url": base_url, "secret_name": secret_name}
 
 
 @contextmanager
-def direct_model_operation(role: str, operation: str) -> Iterator[None]:
+def direct_model_operation(role, operation):
     """Report configuration, TLS and model errors without provider response data."""
     from ai4rag.utils.clients.maas_client import is_ssl_error
     from openai import APIStatusError
@@ -64,7 +58,7 @@ def direct_model_operation(role: str, operation: str) -> Iterator[None]:
         raise RuntimeError(f"Direct {role} model {operation} failed. {reason}") from None
 
 
-def _direct_tls_context() -> ssl.SSLContext:
+def _direct_tls_context():
     """Use platform trust and include DSPA's plain PEM mount in SSL_CERT_DIR."""
     import certifi
 
@@ -77,13 +71,7 @@ def _direct_tls_context() -> ssl.SSLContext:
     return context
 
 
-def create_direct_client(
-    role: str,
-    *,
-    expected_binding: dict[str, Any] | None = None,
-    expected_model_id: str | None = None,
-    secret_name: str | None = None,
-) -> tuple["OpenAI", str, str]:
+def create_direct_client(role, *, expected_binding=None, expected_model_id=None, secret_name=None):
     """Read a role's Secret environment and compare it with its recorded binding.
 
     Return the synchronous OpenAI client, model ID and noncredential base URL.
@@ -115,7 +103,7 @@ def create_direct_client(
         if not key:
             raise ValueError(f"{key_name} must contain an API key or be unset.")
 
-    def authorize(request: "Request") -> None:
+    def authorize(request):
         # SDK copies and per-call headers share these hooks. Restrict authenticated
         # requests to this client's base URL, including its gateway path.
         request.headers.pop("Authorization", None)
@@ -127,12 +115,12 @@ def create_direct_client(
             request.headers["Authorization"] = f"Bearer {key}"
 
     class DirectOpenAI(OpenAI):
-        def __init__(self, *, default_headers: Mapping[str, str] | None = None, **kwargs: Any) -> None:
+        def __init__(self, *, default_headers=None, **kwargs):
             super().__init__(default_headers=default_headers, **kwargs)
             # The SDK merges OPENAI_CUSTOM_HEADERS into the defaults when constructing clients and copies.
             self._custom_headers = default_headers or {}
 
-        def _make_status_error(self, err_msg: str, *, body: object, response: "Response") -> "APIStatusError":
+        def _make_status_error(self, err_msg, *, body, response):
             # Retain the SDK's error types and ai4rag's context-overflow recovery.
             # Provider messages can contain echoed inputs or credentials.
             from ai4rag.rag.embedding.request_executor import is_context_overflow
