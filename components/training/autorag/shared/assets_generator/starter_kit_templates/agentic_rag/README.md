@@ -12,18 +12,6 @@ The application exposes `POST /v1/responses` and `GET /health`. The agent can
 call `rewrite_query` to refine a search, call `retriever` to fetch documents,
 and answer using the evidence found.
 
-## Run locally
-
-Run `make env`, configure the vector database environment, then run `make run-app`.
-For MaaS, set `MAAS_BASE_URL` and `MAAS_API_KEY`. For direct mode, set the following
-for both `EMBEDDING` and `GENERATION` in the process environment or a local `.env`.
-
-- `<ROLE>_OPENAI_BASE_URL` with the full API path recorded in `agent_config.json`.
-- `<ROLE>_OPENAI_MODEL` with the exact configured model ID.
-- `<ROLE>_OPENAI_API_KEY` when the endpoint requires a bearer token.
-
-For private endpoints, use the system trust store or set `SSL_CERT_FILE` to a
-trusted bundle. Run `uv lock --check` to verify the supplied lockfile.
 
 ## OpenShell deployment
 
@@ -40,10 +28,12 @@ trusted bundle. Run `uv lock --check` to verify the supplied lockfile.
   - Cluster-wide read access to `ingresses.config/cluster`.
   - Access to the cluster OpenShell gateway through its registered mTLS
     certificates.
-- An OpenShell gateway installed on the cluster by an administrator. Use
-  [pipelines-components/scripts/setup-openshell-gateway.sh](https://github.com/kubeflow/pipelines-components/blob/main/scripts/setup-openshell-gateway.sh).
+- An OpenShell gateway installed on the cluster by an administrator(one-time
+  cluster prerequisite, not part of this starter kit).
 - A compatible `openshell` CLI on `PATH`. The gateway registration and
   mTLS client certificates live in `~/.config/openshell` (`OPENSHELL_CLI_STATE`).
+- `podman` installed locally for `make build-openshell`.
+- `uv` installed locally to update the dependency lockfile.
 - `python3` for the deployment CLI, `curl` for API CA checks, and `uv` for local
   runs and lockfile verification.
 - MaaS or the two direct model Secrets referenced in `values.yaml`. The chat
