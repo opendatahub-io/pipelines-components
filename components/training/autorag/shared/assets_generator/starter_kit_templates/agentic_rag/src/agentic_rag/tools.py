@@ -17,7 +17,7 @@ def initialize_retriever(
     client: OpenAI,
     config: AgentConfig,
 ) -> Retriever:
-    """Initialize the ai4rag retriever with MaaS embeddings and vector store."""
+    """Initialize the ai4rag retriever with the configured embedding model and vector store."""
     if not config.collection_name:
         raise ValueError("Collection name is required in the agent configuration.")
     if not config.embedding_model_id:
@@ -28,7 +28,10 @@ def initialize_retriever(
     embedding_model = OpenAIEmbeddingModel(
         client=client,
         model_id=config.embedding_model_id,
-        params=OpenAIEmbeddingParams(embedding_dimension=config.embedding_dimension),
+        params=OpenAIEmbeddingParams(
+            embedding_dimension=config.embedding_dimension,
+            context_length=config.embedding_context_length,
+        ),
     )
 
     vector_store = get_vector_store(

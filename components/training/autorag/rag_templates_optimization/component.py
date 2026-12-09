@@ -14,7 +14,6 @@ def rag_templates_optimization(
     search_space_mps_report: dsl.InputPath(dsl.Artifact),
     rag_patterns: dsl.Output[dsl.Artifact],
     test_data_key: str,
-    maas_secret_name: str,
     db_secret_name: str,
     input_data_secret_name: str,
     input_data_bucket_name: str,
@@ -28,6 +27,10 @@ def rag_templates_optimization(
     run_id: str = "",
     run_name: str = "",
     db_provider: str = "",
+    maas_secret_name: str = "",
+    model_bindings: dsl.InputPath(dsl.Artifact) = None,
+    embedding_model_secret_name: str = "",
+    generation_model_secret_name: str = "",
 ):
     """RAG Templates Optimization component.
 
@@ -78,6 +81,10 @@ def rag_templates_optimization(
         run_name: KFP run name (``dsl.PIPELINE_JOB_NAME_PLACEHOLDER``). Logged to
             MLflow, and used to name the fallback experiment/run when the platform
             supplies no parent run.
+        model_bindings: Endpoint URLs, Secret names, and candidate model IDs recorded by search-space preparation.
+            Direct runs compare the mounted models against this artifact before restoring the search space.
+        embedding_model_secret_name: Direct embedding Secret selected for the run.
+        generation_model_secret_name: Direct generation Secret selected for the run.
         db_provider: DCH provider: postgres (PGVector), milvus, or neo4j. Omit only
             for legacy provider-prefixed secrets.
     MLflow logging:
@@ -90,7 +97,7 @@ def rag_templates_optimization(
         so the experiment fills in live rather than in one batch at the end.
 
     Environment variables (required):
-        MAAS_BASE_URL, MAAS_API_KEY for inference. Plus the vector database
+        MaaS or role-specific OpenAI-compatible inference credentials. Plus the vector database
         configuration injected from ``db_secret_name``: ``MILVUS_*`` keys
         (at least ``MILVUS_URI``) select Milvus, ``PGVECTOR_*`` keys select
         PGVector, ``NEO4J_*`` keys (at least ``NEO4J_URI`` and ``NEO4J_PASSWORD``)
@@ -128,6 +135,15 @@ def rag_templates_optimization(
         build_leaderboard_html,
         generate_notebook_from_template,
         generate_starter_kit,
+    )
+    from kfp_components.components.training.autorag.shared.direct_models import (
+        create_direct_client,
+        direct_model_operation,
+    )
+    from kfp_components.components.training.autorag.shared.model_selection import (
+        bind_pattern_models,
+        maas_binding,
+        validate_model_selection,
     )
 
     logging.basicConfig(level=logging.INFO)
@@ -224,7 +240,8 @@ def rag_templates_optimization(
         output_dir: Path,
         input_data_keys: list[str],
         test_data_key: str,
-        indexing_pipeline_params: dict | None,
+        indexing_pipeline_params: dict,
+        bindings: dict,
     ) -> list[dict]:
         """Write per-pattern artefacts (JSON, notebooks, evaluation results)."""
         patterns: list[dict] = []
@@ -244,45 +261,46 @@ def rag_templates_optimization(
             settings.setdefault("agentic", {})["enable_context_compression"] = True
             store_binding = settings["store_binding"]
             is_graph_pattern = store_binding["provider_type"] == "neo4j"
-            if indexing_pipeline_params:
-                pattern_data["indexing"] = {
-                    "pipeline_spec": {
-                        "pipeline_name": indexing_pipeline_params.get("pipeline_name", "documents-indexing-pipeline"),
-                        "parameters": {
-                            "maas_secret_name": indexing_pipeline_params.get("maas_secret_name"),
-                            "db_secret_name": indexing_pipeline_params.get("db_secret_name"),
-                            "input_data_secret_name": indexing_pipeline_params.get("input_data_secret_name"),
-                            "input_data_bucket_name": indexing_pipeline_params.get("input_data_bucket_name"),
-                            "input_data_keys": indexing_pipeline_params.get("input_data_keys"),
-                            "batch_size": indexing_pipeline_params.get("batch_size"),
-                            "preset": indexing_pipeline_params["preset"],
-                            "ocr_lang": (settings["generation"].get("language") or {}).get("code"),
-                            "db_provider": indexing_pipeline_params["db_provider"],
-                            "collection_name": store_binding["collection_name"],
-                            "embedding_model_id": settings["embedding"]["model_id"],
-                            "embedding_params": settings["embedding"]["embedding_params"],
-                            "foundation_model_id": settings["generation"]["model_id"],
-                            "foundation_model_params": {
-                                "temperature": settings["generation"]["temperature"],
-                                "max_completion_tokens": settings["generation"]["max_completion_tokens"],
-                            },
-                            "chunking_method": settings["chunking"]["method"],
-                            "chunk_size": settings["chunking"]["chunk_size"],
-                            "chunk_overlap": settings["chunking"]["chunk_overlap"],
+            pattern_data["indexing"] = {
+                "pipeline_spec": {
+                    "pipeline_name": indexing_pipeline_params.get("pipeline_name", "documents-indexing-pipeline"),
+                    "parameters": {
+                        "maas_secret_name": indexing_pipeline_params.get("maas_secret_name"),
+                        "db_secret_name": indexing_pipeline_params.get("db_secret_name"),
+                        "input_data_secret_name": indexing_pipeline_params.get("input_data_secret_name"),
+                        "input_data_bucket_name": indexing_pipeline_params.get("input_data_bucket_name"),
+                        "input_data_keys": indexing_pipeline_params.get("input_data_keys"),
+                        "batch_size": indexing_pipeline_params.get("batch_size"),
+                        "preset": indexing_pipeline_params["preset"],
+                        "ocr_lang": (settings["generation"].get("language") or {}).get("code") or "",
+                        "db_provider": indexing_pipeline_params["db_provider"],
+                        "collection_name": store_binding["collection_name"],
+                        "embedding_model_id": settings["embedding"]["model_id"],
+                        "embedding_params": settings["embedding"]["embedding_params"],
+                        "foundation_model_id": settings["generation"]["model_id"],
+                        "foundation_model_params": {
+                            "temperature": settings["generation"]["temperature"],
+                            "max_completion_tokens": settings["generation"]["max_completion_tokens"],
                         },
-                        "overrides_allowed": [
-                            "input_data_secret_name",
-                            "input_data_bucket_name",
-                            "input_data_keys",
-                            "collection_name",
-                            "batch_size",
-                        ],
-                    }
+                        "chunking_method": settings["chunking"]["method"],
+                        "chunk_size": settings["chunking"]["chunk_size"],
+                        "chunk_overlap": settings["chunking"]["chunk_overlap"],
+                    },
+                    "overrides_allowed": [
+                        "input_data_secret_name",
+                        "input_data_bucket_name",
+                        "input_data_keys",
+                        "collection_name",
+                        "batch_size",
+                    ],
                 }
-                if is_graph_pattern:
-                    pattern_data["indexing"]["pipeline_spec"]["parameters"]["graph_extraction_config"] = settings[
-                        "graph_extraction"
-                    ]
+            }
+            if is_graph_pattern:
+                pattern_data["indexing"]["pipeline_spec"]["parameters"]["graph_extraction_config"] = settings[
+                    "graph_extraction"
+                ]
+
+            bind_pattern_models(pattern_data, bindings)
 
             # Neo4j patterns build and query a knowledge graph, rather than a
             # plain embedding index.  Their notebooks therefore need the graph
@@ -458,12 +476,12 @@ def rag_templates_optimization(
             status.set_metadata(display_name="RAG Templates Optimization Status")
             component_status.metadata["display_name"] = "RAG Templates Optimization Status"
         with status.stage("optimize_templates"):
-            maas_base_url, maas_api_key = os.environ["MAAS_BASE_URL"], os.environ["MAAS_API_KEY"]
+            direct = bool(embedding_model_secret_name or generation_model_secret_name)
+            if direct:
+                validate_model_selection(maas_secret_name, embedding_model_secret_name, generation_model_secret_name)
+            else:
+                maas_base_url, maas_api_key = os.environ["MAAS_BASE_URL"], os.environ["MAAS_API_KEY"]
             backend = _database_connection.normalize_connection(db_provider)
-            maas_client = create_maas_client(
-                base_url=maas_base_url,
-                api_key=maas_api_key,
-            )
 
             vector_store_config = get_vector_store_config(backend)
             logging.info("Selected %s database provider.", backend)
@@ -503,12 +521,53 @@ def rag_templates_optimization(
             with open(search_space_mps_report, "r", encoding="utf-8") as f:
                 search_space_raw: dict[str, Any] = json.load(f)
 
-            foundation_models: list[OpenAIFoundationModel] = get_foundation_models(
-                maas_client, search_space_raw.get("foundation_model", []), validate=False
-            )
-            embedding_models: list[OpenAIEmbeddingModel] = get_embedding_models(
-                maas_client, search_space_raw.get("embedding_model", []), validate=False
-            )
+            bindings = json.loads(Path(model_bindings).read_text(encoding="utf-8")) if model_bindings else None
+            if direct:
+                if not bindings or bindings.get("type") != "direct":
+                    raise ValueError("model_bindings must contain the prepared direct model bindings.")
+                clients = {}
+                for role, secret_name, dimension in (
+                    ("embedding", embedding_model_secret_name, "embedding_model"),
+                    ("generation", generation_model_secret_name, "foundation_model"),
+                ):
+                    role_binding = bindings.get(role, {})
+                    ids = role_binding.get("model_ids", [])
+                    specs = search_space_raw.get(dimension, [])
+                    if not secret_name or len(ids) != 1 or len(specs) != 1 or specs[0].get("model_id") != ids[0]:
+                        raise ValueError(
+                            f"model_bindings and search-space report must describe one direct {role} model."
+                        )
+                    clients[role], _, _ = create_direct_client(
+                        role,
+                        expected_binding={**role_binding, "type": "direct"},
+                        expected_model_id=ids[0],
+                        secret_name=secret_name,
+                    )
+                with direct_model_operation("generation", "report restoration"):
+                    foundation_models = get_foundation_models(
+                        clients["generation"], search_space_raw["foundation_model"], validate=False
+                    )
+                with direct_model_operation("embedding", "report restoration"):
+                    embedding_models = get_embedding_models(
+                        clients["embedding"], search_space_raw["embedding_model"], validate=False
+                    )
+            else:
+                maas_client = create_maas_client(base_url=maas_base_url, api_key=maas_api_key)
+                foundation_models = get_foundation_models(
+                    maas_client, search_space_raw.get("foundation_model", []), validate=False
+                )
+                embedding_models = get_embedding_models(
+                    maas_client, search_space_raw.get("embedding_model", []), validate=False
+                )
+                if bindings is None:
+                    connection = maas_binding(maas_base_url, maas_secret_name)
+                    bindings = {
+                        "type": "maas",
+                        "embedding": {**connection, "model_ids": [model.model_id for model in embedding_models]},
+                        "generation": {**connection, "model_ids": [model.model_id for model in foundation_models]},
+                    }
+                elif bindings.get("type") != "maas":
+                    raise ValueError("model_bindings must describe the selected MaaS mode.")
 
             params: list[Parameter] = []
             for param_name, values in search_space_raw.items():
@@ -548,6 +607,7 @@ def rag_templates_optimization(
                 active_evaluators=active_evaluators,
                 embedding_models=search_space_raw.get("embedding_model", []),
                 generation_models=search_space_raw.get("foundation_model", []),
+                model_bindings=bindings,
                 test_data_key=test_data_key,
                 input_data_bucket_name=input_data_bucket_name,
                 input_data_keys=input_data_keys or [],
@@ -584,7 +644,10 @@ def rag_templates_optimization(
                 input_data_keys=input_data_keys or [],
                 test_data_key=test_data_key,
                 indexing_pipeline_params=indexing_pipeline_params,
+                bindings=bindings,
             )
+            if patterns:
+                run_logger.log_winning_models(patterns[0]["settings"])
             run_logger.log_pattern_artifact_pointers(
                 str(rag_patterns.uri),
                 [str(pattern.get("name", "")) for pattern in patterns],

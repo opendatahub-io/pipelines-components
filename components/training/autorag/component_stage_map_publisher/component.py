@@ -17,6 +17,7 @@ def publish_component_stage_map(
     run_id: str,
     component_stage_map: dsl.Output[dsl.Artifact],
     db_provider: str = "",
+    model_mode: str = "maas",
 ) -> None:
     """Publish the component-to-stage map for dashboard consumption.
 
@@ -35,6 +36,8 @@ def publish_component_stage_map(
         component_stage_map: Output artifact containing the component-to-stage map.
         db_provider: DCH provider: postgres (PGVector), milvus, or neo4j. When omitted,
             infer graph mode from legacy database secret keys.
+        model_mode: Selects the expected Dashboard stages and their KFP task IDs.
+            Direct mode skips model pre-selection and uses the direct preparation and optimization tasks.
 
     Raises:
         FileNotFoundError: If the template for ``pipeline_id`` is missing or empty.
@@ -123,6 +126,27 @@ def publish_component_stage_map(
             f"Component stage map not found or empty for pipeline_id='{pipeline_id}'. "
             "Ensure run_status_templates/pipelines/<pipeline_id>.json is packaged in kfp-components."
         )
+
+    if model_mode not in {"maas", "direct"}:
+        raise ValueError("model_mode must be maas or direct.")
+    if pipeline_id == "documents-rag-optimization-pipeline":
+        direct = model_mode == "direct"
+        alternate_tasks = {"search_space_preparation", "rag_templates_optimization"} if direct else set()
+        stage_map["model_mode"] = model_mode
+        if direct:
+            stage_map["description"] = stage_map["description"].replace("pre-select models, ", "")
+        stage_map["components"] = [
+            component
+            for component in stage_map["components"]
+            if not (direct and component["id"] == "models_pre_selector")
+        ]
+        for component in stage_map["components"]:
+            component_id = component["id"]
+            task_id = component_id.replace("_", "-")
+            if component_id in alternate_tasks:
+                # KFP numbers the second instance of each component in the compiled pipeline.
+                task_id += "-2"
+            component["task_id"] = task_id
 
     stage_map["kfp_run_id"] = run_id
     stage_map["published_at"] = datetime.now(UTC).isoformat().replace("+00:00", "Z")

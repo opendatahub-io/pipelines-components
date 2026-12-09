@@ -20,6 +20,10 @@ COPY --chown=1001:0 \
 COPY --chown=1001:0 \
     components/training/autorag/shared/assets_generator/starter_kit_templates/agentic_rag/src/ \
     /opt/app-root/inference/src/
+COPY --chown=1001:0 \
+    components/training/autorag/shared/direct_models.py \
+    components/training/autorag/shared/database_connection.py \
+    /opt/app-root/inference/src/agentic_rag/
 
 WORKDIR /opt/app-root/inference
 ENV PYTHONPATH=/opt/app-root/inference/src

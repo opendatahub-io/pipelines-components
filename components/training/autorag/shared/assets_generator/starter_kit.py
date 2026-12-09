@@ -7,7 +7,11 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from kfp_components.components.training.autorag.shared.assets_generator.templates import create_placeholder_mapping
+from kfp_components.components.training.autorag.shared.assets_generator.templates import (
+    create_placeholder_mapping,
+    shared_module_source,
+)
+from kfp_components.components.training.autorag.shared.model_selection import pattern_model_mode, public_role_binding
 
 _CONFIGURABLE_FILES = frozenset({"values.yaml", "agent_config.json", "README.md", "pyproject.toml"})
 _IGNORED_TEMPLATE_NAMES = frozenset({".DS_Store", ".env", ".venv", "__pycache__"})
@@ -53,6 +57,12 @@ def _create_starter_kit_mapping(output_data: dict[str, Any]) -> dict[str, str]:
     mapping["__EMBEDDING_MODEL_ID__"] = _value(em.get("model_id"))
     em_params = em.get("embedding_params", {})
     mapping["__EMBEDDING_DIMENSION__"] = _value(em_params.get("embedding_dimension"), "768")
+    mapping["__EMBEDDING_CONTEXT_LENGTH__"] = _value(em_params.get("context_length"))
+    mode = pattern_model_mode(em.get("binding"), fm.get("binding"))
+    for role, model in (("embedding", em), ("generation", fm)):
+        if binding := model.get("binding"):
+            mapping[f"__{role.upper()}_BINDING__"] = json.dumps(public_role_binding(binding, role))
+    mapping["__MODEL_MODE__"] = mode
 
     ret = settings.get("retrieval", {})
     mapping["__RETRIEVAL_METHOD__"] = _value(ret.get("method"), "simple")
@@ -75,8 +85,22 @@ def _create_starter_kit_mapping(output_data: dict[str, Any]) -> dict[str, str]:
     mapping["__COLLECTION_NAME__"] = _value(vs.get("collection_name"))
 
     indexing_params = output_data.get("indexing", {}).get("pipeline_spec", {}).get("parameters", {})
-    mapping["__MAAS_SECRET_NAME__"] = _value(indexing_params.get("maas_secret_name"))
-    mapping["__DB_SECRET_NAME__"] = _value(indexing_params.get("db_secret_name"))
+    secrets = {"db_secret_name": _value(indexing_params.get("db_secret_name"))}
+    if mode == "direct":
+        secrets.update(
+            {
+                "embedding_model_secret_name": em["binding"]["secret_name"],
+                "generation_model_secret_name": fm["binding"]["secret_name"],
+            }
+        )
+    else:
+        secrets["maas_secret_name"] = _value(indexing_params.get("maas_secret_name"))
+    mapping["__MAAS_SECRET_NAME__"] = secrets.get("maas_secret_name", "")
+    mapping["__DB_SECRET_NAME__"] = secrets["db_secret_name"]
+    mapping['  __SECRET_REFERENCES__: ""'] = "\n".join(
+        f"  {key}: {json.dumps(value)}" for key, value in secrets.items()
+    )
+    mapping["__PATTERN_NAME_YAML__"] = json.dumps(mapping["__PATTERN_NAME__"])
 
     return mapping
 
@@ -148,6 +172,11 @@ def _write_agent_config_file(file_path: Path, mapping: dict[str, str]) -> None:
             "db_secret_name": mapping["__DB_SECRET_NAME__"],
         },
     }
+    for role in ("embedding", "generation"):
+        if binding := mapping.get(f"__{role.upper()}_BINDING__"):
+            config[role]["binding"] = json.loads(binding)
+    if context_length := mapping["__EMBEDDING_CONTEXT_LENGTH__"]:
+        config["embedding"]["context_length"] = int(context_length)
     file_path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
@@ -185,6 +214,10 @@ def generate_starter_kit(
 
         with importlib.resources.as_file(template_root) as resolved_root:
             _copy_template_tree(resolved_root, kit_dir)
+
+        for module in ("direct_models", "database_connection"):
+            package = kit_dir / "src" / "agentic_rag"
+            (package / f"{module}.py").write_text(shared_module_source(module), encoding="utf-8")
 
         for fname in _CONFIGURABLE_FILES:
             target = kit_dir / fname

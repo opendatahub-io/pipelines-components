@@ -40,11 +40,9 @@ together.
 
 ## Starter-kit lockfile
 
-The generated `pyproject.toml` declares `ai4rag>=<installed version>` (a lower
-bound), while the bundled `uv.lock` is resolved against a different `ai4rag`
-release. Refresh the lock before building, as the starter-kit guide does, so
-the Containerfile's `uv export --locked` step succeeds:
-`uv lock --upgrade-package ai4rag`.
+The bundled `uv.lock` matches the ai4rag release in the AutoRAG images. Validate
+an extracted kit with `uv lock --check` and `uv sync --locked`. The OpenShell
+Containerfile exports dependencies from the lockfile.
 
 ## Verification
 
@@ -62,9 +60,8 @@ cd /tmp
 /tmp/autorag-generator-venv/bin/python -m pytest /tmp/autorag-generator-tests
 ```
 
-The tests compare output with the original ai4rag 0.25.4 generator. ZIP timestamps,
-gateway documentation edits, and the installed ai4rag version are normalized;
-the baseline records the approved removal of template file headers.
+The tests cover the MaaS and direct notebook and starter-kit contracts, plus the
+original leaderboard outputs.
 
 Before accepting a coordinated release, also build the wheel and sdist, test the
 installed wheel outside the checkout with read-only resources, and build the training

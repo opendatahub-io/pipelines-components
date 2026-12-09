@@ -7,12 +7,14 @@ import shlex
 import tempfile
 import time
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from openshell.core import cluster, log
 from openshell.core.config import KitConfig
 from openshell.core.log import KitError
+from src.agentic_rag.database_connection import SECRET_KEY_TO_ENV, normalize_connection
 
 PYTHON_BIN = "/usr/bin/python3.12"
 SANDBOX_PYTHONPATH = (
@@ -22,6 +24,9 @@ WAIT_MAX_ATTEMPTS = 30
 WAIT_POLL_INTERVAL_SECONDS = 5
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _POLICY_FILE = ".openshell-policy.yaml"
+_MODEL_ROLES = ("embedding", "generation")
+_DIRECT_FIELDS = ("OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY")
+_MAAS_FIELDS = ("MAAS_BASE_URL", "MAAS_API_KEY")
 _STOP_SCRIPT = (
     "import os,signal; from pathlib import Path; pid=Path('/sandbox/agent.pid'); "
     "os.kill(int(pid.read_text().strip()),signal.SIGTERM) if pid.is_file() else None"
@@ -45,16 +50,10 @@ _LAUNCH_SCRIPT = (
 class Context:
     """Resolved runtime inputs shared by the deploy steps."""
 
-    config: KitConfig
     env: dict[str, str]
-    agent_config_b64: str
-    provider: str
-
-    def get(self, key: str, default: str = "") -> str:
-        """Return a resolved environment value."""
-        if key == "AGENT_CONFIG_B64":
-            return self.agent_config_b64 or self.env.get(key) or default
-        return self.env.get(key) or default
+    model_endpoints: list[tuple[str, int]]
+    database_endpoint: tuple[str, int]
+    model_ca: str
 
 
 class OpenShell:
@@ -66,12 +65,13 @@ class OpenShell:
 
     def command(self, args: list[str], *, with_gateway: bool = True) -> list[str]:
         """Build the full argv for the OpenShell CLI."""
-        if not self.config.local_cli:
+        executable = "openshell" if log.dry_run() else self.config.local_cli
+        if not executable:
             raise KitError(
                 "The 'openshell' command was not found on PATH; install it from "
                 "https://github.com/NVIDIA/OpenShell/releases."
             )
-        prefix = shlex.split(self.config.local_cli)
+        prefix = [executable]
         if with_gateway:
             prefix = prefix + ["-g", self.config.gateway_name]
         return prefix + args
@@ -126,30 +126,104 @@ class OpenShell:
         return "Connected" in (result.stdout or "")
 
 
-def prepare(config: KitConfig) -> Context:
-    """Load ``agent_config.json`` and resolve every secret-backed setting."""
-    config_path = config.root / "agent_config.json"
-    if not config_path.is_file():
-        raise KitError("agent_config.json not found.")
-    raw = config_path.read_bytes()
-    agent_config = json.loads(raw.decode("utf-8"))
-    provider = agent_config["vector_store"]["provider_type"]
-    env = cluster.load_secrets(config)
-    env["AGENT_CONFIG_B64"] = base64.b64encode(raw).decode("ascii")
+def _endpoint(uri: str, label: str, default_port: int = 443) -> tuple[str, int]:
+    try:
+        parsed = urlsplit(uri if "//" in uri else f"//{uri}")
+        host, port = parsed.hostname, parsed.port
+        if not host or port == 0:
+            raise ValueError
+    except ValueError:
+        raise KitError(f"Invalid host or port for the {label} egress endpoint.") from None
+    return host, port or (80 if parsed.scheme == "http" else default_port)
+
+
+def _model_connections(config: KitConfig, agent_config: dict) -> tuple[dict[str, str], list[tuple[str, int]]]:
+    references = config.values.get("secrets", {})
+    bindings = {role: agent_config[role].get("binding") or {} for role in _MODEL_ROLES}
+    modes = {binding.get("type", "maas") for binding in bindings.values()}
+    if modes == {"maas"}:
+        name = references.get("maas_secret_name")
+        values = cluster.read_secret(config.namespace, name, _MAAS_FIELDS) if name else {}
+        env = {key: values.get(key) or config.environ.get(key, "") for key in _MAAS_FIELDS}
+        url = env["MAAS_BASE_URL"] or ("maas.example" if log.dry_run() else "")
+        return env, [_endpoint(url, "MaaS")]
+    if modes != {"direct"}:
+        raise KitError("The agent model configuration mixes incompatible binding modes.")
+
+    @cache
+    def read_model_secret(name: str) -> dict[str, str]:
+        return cluster.read_secret(config.namespace, name, _DIRECT_FIELDS)
+
+    env = {}
+    endpoints = []
+    for role, binding in bindings.items():
+        name = references.get(f"{role}_model_secret_name")
+        if not name or binding["secret_name"] != name:
+            raise KitError(f"The {role} Secret reference does not match agent_config.json.")
+        values = read_model_secret(name)
+        if not log.dry_run():
+            if values.get("OPENAI_MODEL") != agent_config[role]["model_id"]:
+                raise KitError(f"The {role} Secret model ID does not match agent_config.json.")
+            if values.get("OPENAI_BASE_URL", "").rstrip("/") != binding["base_url"].rstrip("/"):
+                raise KitError(f"The {role} Secret URL does not match agent_config.json.")
+        env.update({f"{role.upper()}_{field}": values[field] for field in _DIRECT_FIELDS if field in values})
+        endpoints.append(_endpoint(binding["base_url"], role))
+    return env, list(dict.fromkeys(endpoints))
+
+
+def _database_connection(config: KitConfig, provider: str) -> tuple[dict[str, str], tuple[str, int]]:
+    references = config.values.get("secrets", {})
+    name = config.environ.get("DB_SECRET_NAME") or references.get("db_secret_name")
+    values = cluster.read_secret(config.namespace, name, SECRET_KEY_TO_ENV) if name else {}
+    env = {
+        target: value
+        for key, target in SECRET_KEY_TO_ENV.items()
+        if (value := config.environ.get(target) or values.get(key))
+    }
+    if log.dry_run():
+        return env, ("vector-db.example", {"pgvector": 5432, "neo4j": 7687}.get(provider, 443))
+
+    normalize_connection("postgres" if provider == "pgvector" else provider, environ=env)
     if provider == "pgvector":
-        if not env.get("PGVECTOR_HOST"):
-            raise KitError("PGVECTOR_HOST is required for pgvector deployment.")
-        env["PGVECTOR_PORT"] = env.get("PGVECTOR_PORT") or "5432"
-        env["PGVECTOR_DB"] = env.get("PGVECTOR_DB") or "postgres"
-        env["PGVECTOR_USER"] = env.get("PGVECTOR_USER") or "postgres"
+        try:
+            port = int(env.setdefault("PGVECTOR_PORT", "5432"))
+            if not 1 <= port <= 65535:
+                raise ValueError
+        except ValueError:
+            raise KitError("PGVECTOR_PORT must be an integer from 1 to 65535.") from None
+        env.setdefault("PGVECTOR_DB", "postgres")
+        env.setdefault("PGVECTOR_USER", "postgres")
+        endpoint = (env["PGVECTOR_HOST"], port)
     elif provider == "neo4j":
-        if not env.get("NEO4J_URI"):
-            raise KitError("NEO4J_URI is required for Neo4j deployment.")
         if not env.get("NEO4J_PASSWORD"):
             raise KitError("NEO4J_PASSWORD is required for Neo4j deployment.")
-        env["NEO4J_USERNAME"] = env.get("NEO4J_USERNAME") or "neo4j"
-        env["NEO4J_DATABASE"] = env.get("NEO4J_DATABASE") or "neo4j"
-    return Context(config=config, env=env, agent_config_b64=env["AGENT_CONFIG_B64"], provider=provider)
+        env.setdefault("NEO4J_USERNAME", "neo4j")
+        env.setdefault("NEO4J_DATABASE", "neo4j")
+        endpoint = _endpoint(env["NEO4J_URI"], "Neo4j", default_port=7687)
+    else:
+        endpoint = _endpoint(env["MILVUS_URI"], "Milvus")
+    for key in ("MILVUS_CA_CERT", "PGVECTOR_CA_CERT", "NEO4J_CA_CERT"):
+        if key in env:
+            env[key] = _decode_cert(env[key])
+    return env, endpoint
+
+
+def prepare(config: KitConfig) -> Context:
+    """Resolve the agent settings, selected credentials, and egress destinations."""
+    raw = (config.root / "agent_config.json").read_bytes()
+    try:
+        agent_config = json.loads(raw)
+        env, model_endpoints = _model_connections(config, agent_config)
+        db_env, database_endpoint = _database_connection(config, agent_config["vector_store"]["provider_type"])
+    except (AttributeError, KeyError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
+        raise KitError("Could not read the agent configuration.") from None
+    except ValueError as error:
+        raise KitError(str(error)) from None
+    model_ca_path = config.environ.get("OPENSHELL_MODEL_CA_BUNDLE")
+    model_ca = (config.root / model_ca_path).read_text(encoding="utf-8") if model_ca_path else ""
+    env.update(db_env)
+    env["AGENT_CONFIG_B64"] = base64.b64encode(raw).decode("ascii")
+    return Context(env, model_endpoints, database_endpoint, model_ca)
 
 
 def _sleep(seconds: float) -> None:
@@ -277,72 +351,35 @@ def wait(config: KitConfig, cli: OpenShell, _ctx: Context) -> None:
     raise KitError(f"sandbox not ready after {timeout_seconds}s")
 
 
-def _endpoint(uri: str, default_port: int) -> tuple[str, str]:
-    parsed = urlsplit(uri if "//" in uri else f"//{uri}")
-    return (parsed.hostname or "", str(parsed.port or default_port))
-
-
-def _db_endpoint(ctx: Context) -> tuple[str, str]:
-    if ctx.provider == "pgvector":
-        return ctx.get("PGVECTOR_HOST", "localhost"), ctx.get("PGVECTOR_PORT", "5432")
-    if ctx.provider == "milvus":
-        return _endpoint(ctx.get("MILVUS_URI"), 443)
-    if ctx.provider == "neo4j":
-        return _endpoint(ctx.get("NEO4J_URI"), 7687)
-    if log.dry_run():
-        return "<vector-db-host>", "443"
-    raise KitError(f"Unsupported deployment provider {ctx.provider}")
-
-
 def egress(config: KitConfig, cli: OpenShell, ctx: Context) -> None:
-    """Allow the agent to reach MaaS, the K8s API, and the vector database."""
-    log.step(f"Using agent Python binary: {PYTHON_BIN}")
-    log.step("Adding egress policy for MaaS...")
-    maas_host = urlsplit(ctx.get("MAAS_BASE_URL")).hostname or ctx.get("MAAS_BASE_URL")
-    cli.call(
-        [
-            "policy",
-            "update",
-            config.sandbox_name,
-            "--add-endpoint",
-            f"{maas_host}:443",
-            "--binary",
-            PYTHON_BIN,
-            "--wait",
-        ]
-    )
-    log.step(f"Adding egress policies for K8s API + {ctx.provider}...")
-    db_host, db_port = _db_endpoint(ctx)
-    if not db_host or not db_port:
-        if not log.dry_run():
-            raise KitError("Vector database host and port are required.")
-        db_host, db_port = "<vector-db-host>", "443"
-    policy_path = config.root / _POLICY_FILE
+    """Allow the agent to reach its model endpoints, the K8s API, and the vector database."""
+    log.step("Adding egress policies for models, the K8s API, and the vector database...")
     api_url = cluster.api_server_url()
-    api = urlsplit(api_url)
-    result = cli.call(["policy", "get", config.sandbox_name, "--full", "-o", "json"], check=False, capture=True)
-    raw = result.stdout or ""
-    begin = raw.find("{")
-    policy = json.loads(raw[begin:])["policy"] if begin >= 0 else {}
-    network = policy.setdefault("network_policies", {})
-    network["k8s_api"] = {
-        "name": "k8s-api",
-        "endpoints": [{"host": api.hostname, "port": api.port or 443, "tls": "skip"}],
-        "binaries": [{"path": PYTHON_BIN}],
-    }
-    network["vector_db"] = {
-        "name": "vector-db",
-        "endpoints": [{"host": db_host, "port": int(db_port), "tls": "skip"}],
-        "binaries": [{"path": PYTHON_BIN}],
-    }
-    if not log.dry_run():
-        policy_path.write_text(json.dumps(policy, indent=2), encoding="utf-8")
-    policy_arg = str(policy_path)
+    result = cli.call(["policy", "get", config.sandbox_name, "--full", "-o", "json"], capture=True)
+    policy_args = ["policy", "set", config.sandbox_name, "--wait", "--policy"]
+    if log.dry_run():
+        cli.call([*policy_args, str(config.root / _POLICY_FILE)])
+        return
     try:
-        cli.call(["policy", "set", config.sandbox_name, "--policy", policy_arg, "--wait"])
-    finally:
-        if policy_path.exists() and not log.dry_run():
-            policy_path.unlink()
+        policy = json.loads(result.stdout[result.stdout.index("{") :])["policy"]
+    except (KeyError, TypeError, ValueError):
+        raise KitError("Could not read the current OpenShell policy.") from None
+    network = policy.setdefault("network_policies", {})
+    for key, endpoints in (
+        ("models", ctx.model_endpoints),
+        ("k8s_api", [_endpoint(api_url, "Kubernetes API")]),
+        ("vector_db", [ctx.database_endpoint]),
+    ):
+        network[key] = {
+            "name": key.replace("_", "-"),
+            # TLS is verified by the application, which can use a private CA.
+            "endpoints": [{"host": host, "port": port, "tls": "skip"} for host, port in endpoints],
+            "binaries": [{"path": PYTHON_BIN}],
+        }
+    with tempfile.TemporaryDirectory(prefix="agentic-rag-policy-") as directory:
+        policy_path = Path(directory) / _POLICY_FILE
+        policy_path.write_text(json.dumps(policy, indent=2), encoding="utf-8")
+        cli.call([*policy_args, str(policy_path)])
     log.info("Done!")
 
 
@@ -379,16 +416,15 @@ def _decode_cert(value: str) -> str:
     if not value or "-----BEGIN CERTIFICATE-----" in value:
         return value
     try:
-        return base64.b64decode(value).decode("utf-8")
-    except (ValueError, UnicodeDecodeError):
+        decoded = base64.b64decode(value, validate=True).decode("utf-8")
+    except ValueError:
         return value
+    return decoded if "-----BEGIN CERTIFICATE-----" in decoded else value
 
 
 def _agent_script(config: KitConfig, ctx: Context, api_url: str, reviewer_token: str, ca_path: str) -> str:
     env = {
-        "MAAS_API_KEY": ctx.get("MAAS_API_KEY"),
-        "MAAS_BASE_URL": ctx.get("MAAS_BASE_URL"),
-        "AGENT_CONFIG_B64": ctx.agent_config_b64,
+        **ctx.env,
         "K8S_API_URL": api_url,
         "K8S_REVIEWER_TOKEN": reviewer_token,
         "K8S_CA_PATH": ca_path,
@@ -396,38 +432,17 @@ def _agent_script(config: KitConfig, ctx: Context, api_url: str, reviewer_token:
         "OPENSHELL_GRPC_PROXY_PORT": "18080",
         "PYTHONPATH": SANDBOX_PYTHONPATH,
     }
-    if ctx.provider == "milvus":
-        env.update(
-            {
-                "MILVUS_URI": ctx.get("MILVUS_URI"),
-                "MILVUS_TOKEN": ctx.get("MILVUS_TOKEN"),
-                "MILVUS_CA_CERT": _decode_cert(ctx.get("MILVUS_CA_CERT")),
-            }
-        )
-    elif ctx.provider == "pgvector":
-        env.update(
-            {
-                "PGVECTOR_HOST": ctx.get("PGVECTOR_HOST"),
-                "PGVECTOR_PORT": ctx.get("PGVECTOR_PORT"),
-                "PGVECTOR_DB": ctx.get("PGVECTOR_DB"),
-                "PGVECTOR_USER": ctx.get("PGVECTOR_USER"),
-                "PGVECTOR_PASSWORD": ctx.get("PGVECTOR_PASSWORD"),
-                "PGVECTOR_CA_CERT": _decode_cert(ctx.get("PGVECTOR_CA_CERT")),
-            }
-        )
-    elif ctx.provider == "neo4j":
-        env.update(
-            {
-                "NEO4J_URI": ctx.get("NEO4J_URI"),
-                "NEO4J_USERNAME": ctx.get("NEO4J_USERNAME"),
-                "NEO4J_PASSWORD": ctx.get("NEO4J_PASSWORD"),
-                "NEO4J_DATABASE": ctx.get("NEO4J_DATABASE"),
-                "NEO4J_CA_CERT": _decode_cert(ctx.get("NEO4J_CA_CERT")),
-            }
-        )
     lines = ["set -e"]
+    if "EMBEDDING_OPENAI_BASE_URL" in env:
+        lines.append("unset EMBEDDING_OPENAI_API_KEY GENERATION_OPENAI_API_KEY")
     for key, value in env.items():
         lines.append(f"export {key}={shlex.quote(value or '')}")
+    if ctx.model_ca:
+        lines += [
+            "mkdir -p /sandbox/model-trust",
+            f"printf '%s' {shlex.quote(ctx.model_ca)} > /sandbox/model-trust/ca.crt",
+            'export SSL_CERT_DIR="${SSL_CERT_DIR:+$SSL_CERT_DIR:}/sandbox/model-trust"',
+        ]
     lines += [
         "cd /sandbox",
         ": > /sandbox/agent.log",

@@ -23,11 +23,14 @@ def documents_indexing(
     collection_name: Optional[str] = None,
     graph_extraction_config: Optional[dict] = None,
     db_provider: str = "",
+    maas_secret_name: str = "",
+    embedding_model_secret_name: str = "",
+    generation_model_secret_name: str = "",
 ):
     """Chunk, embed, and index extracted documents into a vector store.
 
     Reads DoclingDocument JSON files from the *extracted_text* artifact,
-    splits them into chunks, computes embeddings via MaaS, and inserts the
+    splits them into chunks, computes embeddings via MaaS or a direct OpenAI-compatible model, and inserts the
     resulting vectors into the configured vector store.  Documents are
     processed in batches to bound memory consumption.
 
@@ -41,7 +44,7 @@ def documents_indexing(
     unreachable, embedding model errors) propagate normally.
 
     Args:
-        embedding_model_id: Embedding model ID served by MaaS.
+        embedding_model_id: Embedding model ID from the indexing blueprint.
         extracted_text: Input artifact (directory) containing DoclingDocument
             JSON files from text extraction.  Searched recursively, since
             extraction preserves the nested source key of each document.
@@ -76,9 +79,17 @@ def documents_indexing(
             ignored by other vector stores.
         db_provider: DCH provider: postgres (PGVector), milvus, or neo4j. Omit only
             for legacy provider-prefixed secrets.
+        maas_secret_name: MaaS Secret reference recorded in the report. Standalone MaaS callers
+            can omit it when ``MAAS_BASE_URL`` and ``MAAS_API_KEY`` are already mounted.
+        embedding_model_secret_name: Secret reference for the direct embedding model.
+            Required for direct indexing. Mount its ``OPENAI_BASE_URL``, ``OPENAI_MODEL``,
+            and optional ``OPENAI_API_KEY`` with the ``EMBEDDING_`` prefix.
+        generation_model_secret_name: Secret reference for the direct generation model.
+            Required for direct Neo4j indexing. Mount the same keys with the ``GENERATION_``
+            prefix. Omit for Milvus and PGVector.
 
     Environment variables (required):
-        MAAS_BASE_URL, MAAS_API_KEY for inference. Plus the vector database
+        MaaS or role-specific OpenAI-compatible inference credentials. Plus the vector database
         configuration injected from the vector-database secret: ``MILVUS_*``
         keys (at least ``MILVUS_URI``) select Milvus, ``PGVECTOR_*`` keys
         select PGVector, ``NEO4J_*`` keys (at least ``NEO4J_URI`` and
@@ -89,6 +100,7 @@ def documents_indexing(
     import logging
     import os
     import ssl
+    from contextlib import nullcontext
     from dataclasses import asdict
     from pathlib import Path
 
@@ -131,39 +143,74 @@ def documents_indexing(
     if batch_size < 0:
         raise ValueError("batch_size must be a non-negative integer.")
 
-    maas_base_url, maas_api_key = os.environ["MAAS_BASE_URL"], os.environ["MAAS_API_KEY"]
     from kfp_components.components.training.autorag.shared.database_connection import normalize_connection
+    from kfp_components.components.training.autorag.shared.direct_models import (
+        create_direct_client,
+        direct_binding,
+        direct_model_operation,
+    )
+    from kfp_components.components.training.autorag.shared.model_selection import maas_binding, validate_model_selection
 
+    direct = bool(embedding_model_secret_name or generation_model_secret_name)
+    if not direct:
+        maas_base_url, maas_api_key = os.environ["MAAS_BASE_URL"], os.environ["MAAS_API_KEY"]
     backend = normalize_connection(db_provider)
-    vector_store_config = get_vector_store_config(backend)
-
-    try:
-        maas_client = create_maas_client(
-            base_url=maas_base_url,
-            api_key=maas_api_key,
+    generation_client = None
+    generation_binding = None
+    if direct:
+        mode = validate_model_selection(
+            maas_secret_name, embedding_model_secret_name, generation_model_secret_name, graph=backend == "neo4j"
         )
-    except Exception as exc:
-        error = exc
-        seen = set()
-        while error is not None and id(error) not in seen:
-            seen.add(id(error))
-            if isinstance(error, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(error).upper():
-                raise RuntimeError(
-                    "MaaS TLS certificate verification failed. Configure the CA ConfigMap in DSPA via "
-                    "spec.apiServer.cABundle.configMapName and spec.apiServer.cABundle.configMapKey."
-                ) from exc
-            error = error.__cause__ or error.__context__
-        raise
+        embedding_client, _, embedding_url = create_direct_client(
+            "embedding",
+            expected_model_id=embedding_model_id,
+        )
+        embedding_binding = direct_binding(embedding_url, embedding_model_secret_name)
+        if mode == "direct-graph":
+            if not foundation_model_id or not foundation_model_id.strip():
+                raise ValueError("foundation_model_id is required for direct Neo4j indexing.")
+            generation_client, _, generation_url = create_direct_client(
+                "generation",
+                expected_model_id=foundation_model_id,
+            )
+            generation_binding = direct_binding(generation_url, generation_model_secret_name)
+    else:
+        try:
+            maas_client = create_maas_client(
+                base_url=maas_base_url,
+                api_key=maas_api_key,
+            )
+        except Exception as exc:
+            error = exc
+            seen = set()
+            while error is not None and id(error) not in seen:
+                seen.add(id(error))
+                if isinstance(error, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(error).upper():
+                    raise RuntimeError(
+                        "MaaS TLS certificate verification failed. Configure the CA ConfigMap in DSPA via "
+                        "spec.apiServer.cABundle.configMapName and spec.apiServer.cABundle.configMapKey."
+                    ) from exc
+                error = error.__cause__ or error.__context__
+            raise
 
+        embedding_client = generation_client = maas_client
+        embedding_binding = generation_binding = maas_binding(maas_base_url, maas_secret_name)
+
+    vector_store_config = get_vector_store_config(backend)
     _logger.info("Detected %s database provider from secret.", backend)
 
     if (
         backend == "neo4j"
-        and graph_extraction_config is not None
+        and graph_extraction_config
         and not (isinstance(foundation_model_id, str) and foundation_model_id.strip())
     ):
         raise ValueError("foundation_model_id is required for Neo4j indexing when graph_extraction_config is supplied.")
 
+    if direct:
+        for field in ("embedding_dimension", "context_length"):
+            value = (embedding_params or {}).get(field)
+            if value is not None and (type(value) is not int or value < 1):
+                raise ValueError(f"embedding_params.{field} must be a positive integer when specified.")
     params = OpenAIEmbeddingParams(**(embedding_params or {}))
 
     # Text extraction preserves the source S3 key, so documents discovered under a
@@ -304,25 +351,30 @@ def documents_indexing(
             f.write(html_content)
         indexing_report_html.metadata["display_name"] = "Documents Indexing Report"
 
+    def report_settings(actual_collection, resolved_embedding_params):
+        settings = {
+            "store_binding": {"provider_type": backend, "collection_name": actual_collection},
+            "chunking": {"method": chunking_method, "chunk_size": chunk_size, "chunk_overlap": chunk_overlap},
+            "embedding": {
+                "model_id": embedding_model_id,
+                "embedding_params": resolved_embedding_params,
+                "binding": embedding_binding,
+            },
+        }
+        if backend == "neo4j":
+            settings["knowledge_graph"] = {
+                "model_id": foundation_model_id,
+                "binding": generation_binding if foundation_model_id else None,
+                "model_params": foundation_model_params,
+                "graph_extraction_config": graph_extraction_config,
+            }
+        return settings
+
     report_entries = []
 
     if total_documents == 0:
         _logger.warning("No documents found in %s", extracted_text.path)
-        settings = {
-            "store_binding": {
-                "provider_type": backend,
-                "collection_name": collection_name,
-            },
-            "chunking": {
-                "method": chunking_method,
-                "chunk_size": chunk_size,
-                "chunk_overlap": chunk_overlap,
-            },
-            "embedding": {
-                "model_id": embedding_model_id,
-                "embedding_params": embedding_params or {},
-            },
-        }
+        settings = report_settings(None, embedding_params or {})
         write_report(total_documents=0, total_chunks=0, entries=report_entries, settings=settings)
         write_html(
             total_documents=0,
@@ -339,14 +391,16 @@ def documents_indexing(
     else:
         chunker = LangChainChunker(method=chunking_method, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
 
-    embedding_model = OpenAIEmbeddingModel(client=maas_client, model_id=embedding_model_id, params=params)
+    with direct_model_operation("embedding", "wrapper construction") if direct else nullcontext():
+        embedding_model = OpenAIEmbeddingModel(client=embedding_client, model_id=embedding_model_id, params=params)
     foundation_model = None
     if backend == "neo4j" and foundation_model_id:
-        foundation_model = OpenAIFoundationModel(
-            client=maas_client,
-            model_id=foundation_model_id,
-            params=foundation_model_params,
-        )
+        with direct_model_operation("generation", "wrapper construction") if direct else nullcontext():
+            foundation_model = OpenAIFoundationModel(
+                client=generation_client,
+                model_id=foundation_model_id,
+                params=foundation_model_params,
+            )
 
     effective_batch_size = batch_size if batch_size > 0 else total_documents
     total_chunks = 0
@@ -355,26 +409,12 @@ def documents_indexing(
     with get_vector_store(
         embedding_model=embedding_model,
         config=vector_store_config,
-        collection_name=collection_name,
+        collection_name=collection_name or None,
         foundation_model=foundation_model,
         # Translate the public input to ai4rag's internal keyword.
-        kg_extraction_config=graph_extraction_config,
+        kg_extraction_config=graph_extraction_config or None,
     ) as vector_store:
-        settings = {
-            "store_binding": {
-                "provider_type": backend,
-                "collection_name": vector_store.collection_name,
-            },
-            "chunking": {
-                "method": chunking_method,
-                "chunk_size": chunk_size,
-                "chunk_overlap": chunk_overlap,
-            },
-            "embedding": {
-                "model_id": embedding_model_id,
-                "embedding_params": asdict(embedding_model.params),
-            },
-        }
+        settings = report_settings(vector_store.collection_name, asdict(embedding_model.params))
 
         for start in range(0, total_documents, effective_batch_size):
             batch_paths = paths[start : start + effective_batch_size]
