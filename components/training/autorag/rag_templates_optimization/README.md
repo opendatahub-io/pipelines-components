@@ -21,7 +21,6 @@ Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also inc
 | `search_space_mps_report` | `dsl.InputPath(dsl.Artifact)` | `None` | Path to the JSON search space report. |
 | `rag_patterns` | `dsl.Output[dsl.Artifact]` | `None` | Output artifact for generated RAG patterns. |
 | `test_data_key` | `str` | `None` | Path to benchmark JSON in object storage. |
-| `maas_secret_name` | `str` | `None` | Name of the K8s secret with MaaS inference credentials ("MAAS_BASE_URL", "MAAS_API_KEY"). Propagated into each generated ``pattern.json`` indexing spec for downstream deployment. |
 | `db_secret_name` | `str` | `None` | Name of the K8s secret holding the database configuration. Set ``db_provider`` for DCH or shared PostgreSQL keys; legacy ``MILVUS_*``, ``PGVECTOR_*``, and ``NEO4J_*`` keys remain supported. Propagated into each generated ``pattern.json`` indexing spec. |
 | `input_data_secret_name` | `str` | `None` | Name of the K8s secret with S3 credentials for input data. |
 | `input_data_bucket_name` | `str` | `None` | S3 bucket containing input documents. |
@@ -35,6 +34,10 @@ Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also inc
 | `run_id` | `str` | `""` | KFP run ID (``dsl.PIPELINE_JOB_ID_PLACEHOLDER``), logged to MLflow. |
 | `run_name` | `str` | `""` | KFP run name (``dsl.PIPELINE_JOB_NAME_PLACEHOLDER``). Logged to MLflow, and used to name the fallback experiment/run when the platform supplies no parent run. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. Omit only for legacy provider-prefixed secrets. |
+| `maas_secret_name` | `str` | `""` | Name of the K8s secret with MaaS inference credentials ("MAAS_BASE_URL", "MAAS_API_KEY"). Propagated into each generated ``pattern.json`` indexing spec for downstream deployment. |
+| `model_bindings` | `dsl.InputPath(dsl.Artifact)` | `None` | Endpoint URLs, Secret names, and candidate model IDs recorded by search-space preparation. Direct runs compare the mounted models against this artifact before restoring the search space. |
+| `embedding_model_secret_name` | `str` | `""` | Direct embedding Secret selected for the run. |
+| `generation_model_secret_name` | `str` | `""` | Direct generation Secret selected for the run. |
 
 ## Usage Examples 🧪
 
@@ -112,7 +115,7 @@ def example_pipeline(
   - autorag
   - optimization
   - rag-patterns
-- **Last Verified**: 2026-11-27 00:00:00+00:00
+- **Last Verified**: 2026-11-30 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:

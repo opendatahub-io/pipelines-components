@@ -307,7 +307,7 @@ class TestGeneratedNotebookUsesDirectClients:
         assert "get_vector_store_config" in text
         assert "get_vector_store(" in text
         assert 'provider_type = "milvus"' in text
-        assert 'collection_name = "test_collection"' in text
+        assert "collection_name = 'test_collection'" in text
 
         # Old OGX vector-store API is fully removed.
         assert "OGXVectorStore" not in text

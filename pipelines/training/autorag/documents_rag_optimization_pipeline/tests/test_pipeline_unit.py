@@ -14,10 +14,10 @@ from ..pipeline import documents_rag_optimization_pipeline
 _EXPECTED_ROOT_DAG_TASK_IDS = (
     "publish-component-stage-map",
     "documents-discovery",
-    "rag-templates-optimization",
-    "search-space-preparation",
+    "condition-branches-1",
     "text-extraction",
-    "models-pre-selector",
+    "condition-branches-4",
+    "validate-optimization-models",
 )
 
 
@@ -43,6 +43,7 @@ class TestDocumentsRagOptimizationPipelineUnit:
         assert "ogx_secret_name" not in inputs
         assert "vector_io_provider_id" not in inputs
         assert "preset" in inputs
+        assert "gpu_acceleration" not in inputs
         assert "responses_request_default_question" not in inputs
 
     def test_compiled_pipeline_root_dag_task_ids(self):
@@ -64,6 +65,9 @@ class TestDocumentsRagOptimizationPipelineUnit:
             spec = load_pipeline_spec_document(Path(tmp_path))
             dd_task = spec["root"]["dag"]["tasks"]["documents-discovery"]
             assert "publish-component-stage-map" in dd_task["dependentTasks"]
+            assert spec["root"]["dag"]["tasks"]["publish-component-stage-map"]["dependentTasks"] == [
+                "validate-optimization-models"
+            ]
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 
@@ -77,8 +81,8 @@ class TestDocumentsRagOptimizationPipelineUnit:
                 package_path=tmp_path,
             )
             spec = load_pipeline_spec_document(Path(tmp_path))
-            te_task = spec["root"]["dag"]["tasks"]["text-extraction"]
-            assert "search-space-preparation" in te_task["dependentTasks"]
+            extraction = spec["root"]["dag"]["tasks"]["text-extraction"]
+            assert "condition-branches-1" in extraction["dependentTasks"]
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 
@@ -92,15 +96,20 @@ class TestDocumentsRagOptimizationPipelineUnit:
                 package_path=tmp_path,
             )
             spec = load_pipeline_spec_document(Path(tmp_path))
-            te_task = spec["root"]["dag"]["tasks"]["text-extraction"]
-            ocr_lang = te_task["inputs"]["parameters"]["ocr_lang"]["taskOutputParameter"]
-            assert ocr_lang["producerTask"] == "search-space-preparation"
-            assert ocr_lang["outputParameterKey"] == "detected_ocr_lang"
+            extraction = spec["root"]["dag"]["tasks"]["text-extraction"]
+            ocr_lang = extraction["inputs"]["parameters"]["ocr_lang"]["taskOutputParameter"]
+            assert ocr_lang["producerTask"] == "condition-branches-1"
+            prep_dag = spec["components"]["comp-condition-branches-1"]["dag"]
+            sources = prep_dag["outputs"]["parameters"][ocr_lang["outputParameterKey"]]["valueFromOneof"][
+                "parameterSelectors"
+            ]
+            assert {source["producerSubtask"] for source in sources} == {"condition-2", "condition-3"}
+            assert all(source["outputParameterKey"].endswith("-detected_ocr_lang") for source in sources)
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 
-    def test_optimization_consumes_models_pre_selector_report(self):
-        """Optimization must receive the (possibly reduced) report from models_pre_selector."""
+    def test_optimization_consumes_model_report_and_extraction_settings(self):
+        """Both optimization branches consume the extracted text and selected preset."""
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
             tmp_path = tmp.name
         try:
@@ -109,8 +118,23 @@ class TestDocumentsRagOptimizationPipelineUnit:
                 package_path=tmp_path,
             )
             spec = load_pipeline_spec_document(Path(tmp_path))
-            opt_task = spec["root"]["dag"]["tasks"]["rag-templates-optimization"]
+            maas_tasks = spec["components"]["comp-condition-5"]["dag"]["tasks"]
+            opt_task = maas_tasks["rag-templates-optimization"]
             assert "models-pre-selector" in opt_task["dependentTasks"]
+            direct_task = spec["components"]["comp-condition-6"]["dag"]["tasks"]["rag-templates-optimization-2"]
+            branch = spec["root"]["dag"]["tasks"]["condition-branches-4"]
+            extraction_channel = next(
+                name
+                for name, source in branch["inputs"]["artifacts"].items()
+                if source["taskOutputArtifact"]["producerTask"] == "text-extraction"
+            )
+            for task in (maas_tasks["models-pre-selector"], opt_task, direct_task):
+                assert task["inputs"]["artifacts"]["extracted_text"] == {"componentInputArtifact": extraction_channel}
+            opt_branches = spec["components"]["comp-condition-branches-4"]["dag"]["tasks"]
+            for branch_id, task in (("condition-5", opt_task), ("condition-6", direct_task)):
+                child_param = task["inputs"]["parameters"]["preset"]["componentInputParameter"]
+                group_param = opt_branches[branch_id]["inputs"]["parameters"][child_param]["componentInputParameter"]
+                assert branch["inputs"]["parameters"][group_param] == {"componentInputParameter": "preset"}
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 
@@ -127,8 +151,8 @@ class TestDocumentsRagOptimizationPipelineUnit:
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 
-        assert content.count("envVar: NEO4J_CA_CERT") == 2
-        assert content.count("secretKey: NEO4J_CA_CERT") == 2
+        assert content.count("envVar: NEO4J_CA_CERT") == 4
+        assert content.count("secretKey: NEO4J_CA_CERT") == 4
 
     def test_stage_map_publisher_receives_only_database_provider_selectors(self, tmp_path):
         """Expose provider selectors without database passwords."""
@@ -178,7 +202,9 @@ class TestDocumentsRagOptimizationPipelineMlflow:
                 package_path=tmp_path,
             )
             spec = load_pipeline_spec_document(Path(tmp_path))
-            params = spec["root"]["dag"]["tasks"]["rag-templates-optimization"]["inputs"]["parameters"]
+            params = spec["components"]["comp-condition-5"]["dag"]["tasks"]["rag-templates-optimization"]["inputs"][
+                "parameters"
+            ]
             assert params["pipeline_name"]["runtimeValue"]["constant"] == "documents-rag-optimization-pipeline"
             assert params["run_id"]["runtimeValue"]["constant"] == "{{$.pipeline_job_uuid}}"
             assert params["run_name"]["runtimeValue"]["constant"] == "{{$.pipeline_job_name}}"
@@ -197,16 +223,14 @@ def test_provider_and_generic_secret_refs_reach_only_database_consumers(tmp_path
     assert spec["root"]["inputDefinitions"]["parameters"]["db_provider"]["defaultValue"] == ""
     assert spec["root"]["inputDefinitions"]["parameters"]["db_provider"]["isOptional"] is True
     assert "provider" not in spec["root"]["inputDefinitions"]["parameters"]
-    tasks = spec["root"]["dag"]["tasks"]
     for task in ("publish-component-stage-map", "search-space-preparation", "rag-templates-optimization"):
-        assert tasks[task]["inputs"]["parameters"]["db_provider"] == {"componentInputParameter": "db_provider"}
-        component = spec["components"][tasks[task]["componentRef"]["name"]]
+        component = spec["components"][f"comp-{task}"]
         provider_input = component["inputDefinitions"]["parameters"]["db_provider"]
         assert provider_input["isOptional"] is True
         assert provider_input["defaultValue"] == ""
     content = path.read_text()
     for env in ("AUTORAG_DB_URI", "AUTORAG_DB_password", "AUTORAG_DB_ca_crt", "AUTORAG_DB_schema"):
-        assert content.count(f"envVar: {env}\n") == 2
+        assert content.count(f"envVar: {env}\n") == 4
 
 
 def test_native_thread_limits_apply_only_to_extraction(tmp_path):
@@ -229,3 +253,74 @@ def test_native_thread_limits_apply_only_to_extraction(tmp_path):
             assert expected.items() <= environment.items()
         else:
             assert not expected.keys() & environment.keys()
+
+
+def test_direct_model_branches_and_stage_map(tmp_path):
+    """Only the selected model tasks run and the stage map identifies their compiled IDs."""
+    import json
+
+    import yaml
+    from kfp.dsl import Artifact
+    from kfp_components.components.training.autorag.component_stage_map_publisher import publish_component_stage_map
+
+    path = tmp_path / "pipeline.yaml"
+    compiler.Compiler().compile(documents_rag_optimization_pipeline, str(path))
+    spec, platform = list(yaml.safe_load_all(path.read_text()))
+    executors = platform["platforms"]["kubernetes"]["deploymentSpec"]["executors"]
+    params = spec["root"]["inputDefinitions"]["parameters"]
+    for name in ("maas_secret_name", "embedding_model_secret_name", "generation_model_secret_name"):
+        assert params[name]["defaultValue"] == ""
+    validation = spec["components"]["comp-validate-optimization-models"]
+    preparation_group = spec["root"]["dag"]["tasks"]["condition-branches-1"]
+    maas_preparation = spec["components"]["comp-condition-2"]["dag"]["tasks"]["search-space-preparation"]
+    for name in ("embedding_models", "generation_models"):
+        assert params[name]["isOptional"] and "defaultValue" not in params[name]
+        assert validation["inputDefinitions"]["parameters"][name]["isOptional"]
+        assert validation["outputDefinitions"]["parameters"][name]["parameterType"] == "LIST"
+        channel = f"pipelinechannel--validate-optimization-models-{name}"
+        assert preparation_group["inputs"]["parameters"][channel]["taskOutputParameter"] == {
+            "producerTask": "validate-optimization-models",
+            "outputParameterKey": name,
+        }
+        assert maas_preparation["inputs"]["parameters"][name] == {"componentInputParameter": channel}
+
+    for group_id in ("comp-condition-branches-1", "comp-condition-branches-4"):
+        group_tasks = spec["components"][group_id]["dag"]["tasks"].values()
+        maas, direct = (task["triggerPolicy"]["condition"] for task in group_tasks)
+        assert maas.endswith("== 'maas'")
+        assert direct == f"!({maas})"
+
+    for name in ("search-space-preparation-2", "rag-templates-optimization-2"):
+        mounts = executors[f"exec-{name}"]["secretAsEnv"]
+        role_mounts = [mapping for mapping in mounts if any("OPENAI" in k["envVar"] for k in mapping["keyToEnv"])]
+        assert len(role_mounts) == 4
+        assert all("maas_secret_name" not in str(mapping) for mapping in mounts)
+        for role in ("embedding", "generation"):
+            required, optional = [m for m in role_mounts if role in str(m["secretNameParameter"])]
+            assert not required["optional"]
+            assert required["keyToEnv"] == [
+                {"secretKey": key, "envVar": f"{role.upper()}_{key}"} for key in ("OPENAI_BASE_URL", "OPENAI_MODEL")
+            ]
+            assert optional["optional"]
+            assert optional["keyToEnv"] == [{"secretKey": "OPENAI_API_KEY", "envVar": f"{role.upper()}_OPENAI_API_KEY"}]
+    direct_tasks = spec["components"]["comp-condition-6"]["dag"]["tasks"]
+    assert set(direct_tasks) == {"rag-templates-optimization-2"}
+    assert "oneof-2" in str(
+        direct_tasks["rag-templates-optimization-2"]["inputs"]["artifacts"]["search_space_mps_report"]
+    )
+    for mode, branch_ids in (
+        ("maas", ("comp-condition-2", "comp-condition-5")),
+        ("direct", ("comp-condition-3", "comp-condition-6")),
+    ):
+        artifact = Artifact(uri=str(tmp_path / mode))
+        publish_component_stage_map.python_func(
+            pipeline_id="documents-rag-optimization-pipeline",
+            run_id="test",
+            component_stage_map=artifact,
+            model_mode=mode,
+        )
+        stage_map = json.loads((Path(artifact.path) / "component_stage_map.json").read_text())
+        expected_tasks = {"documents-discovery", "text-extraction"}
+        for branch_id in branch_ids:
+            expected_tasks.update(spec["components"][branch_id]["dag"]["tasks"])
+        assert {component["task_id"] for component in stage_map["components"]} == expected_tasks

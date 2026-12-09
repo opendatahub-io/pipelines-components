@@ -5,37 +5,13 @@ import json
 import os
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable
 
 from openshell.core import log
 from openshell.core.config import KitConfig
 from openshell.core.log import KitError
 
-VECTOR_STORE_KEYS = (
-    "MILVUS_URI",
-    "MILVUS_TOKEN",
-    "MILVUS_CA_CERT",
-    "PGVECTOR_HOST",
-    "PGVECTOR_PORT",
-    "PGVECTOR_DB",
-    "PGVECTOR_USER",
-    "PGVECTOR_PASSWORD",
-    "PGVECTOR_CA_CERT",
-    "NEO4J_URI",
-    "NEO4J_USERNAME",
-    "NEO4J_PASSWORD",
-    "NEO4J_DATABASE",
-    "NEO4J_CA_CERT",
-)
-_PEM_MARKER = "-----BEGIN CERTIFICATE-----"
 _BASE_IMAGE_ARG_RE = re.compile(r"^\s*ARG\s+BASE_IMAGE=(.+?)\s*$", re.MULTILINE)
-GATEWAY_SECRET = "openshell-client-tls"
-GATEWAY_ROUTE = "openshell-gateway"
-_PERMISSIONS_HINT = (
-    "       Ask the gateway administrator to grant the missing permissions "
-    "(see docs/starter-kit.md#cluster-permissions), or set OPENSHELL_GATEWAY_URL "
-    "and reuse certificates provisioned in OPENSHELL_CLI_STATE."
-)
 
 
 def oc(*args: str, check: bool = True, capture: bool = False, stdin_text: str | None = None):
@@ -51,52 +27,6 @@ def oc_output(*args: str, check: bool = True) -> str:
 def current_namespace() -> str:
     """Return the namespace selected in the local kubeconfig."""
     return oc_output("project", "-q", check=False)
-
-
-def can_i(verb: str, resource: str, namespace: str = "") -> bool:
-    """Return whether the current user may run ``verb`` on ``resource``."""
-    args = ["auth", "can-i", verb, resource]
-    if namespace:
-        args += ["-n", namespace]
-    answer = (oc(*args, check=False, capture=True).stdout or "").strip().lower()
-    return answer != "no"
-
-
-def require_permissions(checks: Sequence[tuple[str, str, str]]) -> None:
-    """Fail early, listing every permission the current user is missing."""
-    if log.dry_run():
-        return
-    missing = [
-        f"{verb} {resource}" + (f" -n {namespace}" if namespace else "")
-        for verb, resource, namespace in checks
-        if not can_i(verb, resource, namespace)
-    ]
-    if missing:
-        raise KitError("ERROR: missing OpenShift permissions:\n  " + "\n  ".join(missing) + "\n" + _PERMISSIONS_HINT)
-
-
-def require_deploy_permissions(config: KitConfig) -> None:
-    """Check the permissions the full deployment needs (kit and gateway namespaces)."""
-    namespace = config.namespace
-    gateway = config.openshell_namespace
-    require_permissions(
-        [
-            ("get", "secrets", namespace),
-            ("create", "secrets", namespace),
-            ("delete", "secrets", namespace),
-            ("get", "pods", namespace),
-            ("get", "configmaps", namespace),
-            ("create", "rolebindings", namespace),
-            ("create", "serviceaccounts", namespace),
-            ("get", f"secrets/{GATEWAY_SECRET}", gateway),
-            ("create", "serviceaccounts/token", gateway),
-            ("get", "sandboxes.agents.x-k8s.io", gateway),
-            ("patch", "sandboxes.agents.x-k8s.io", gateway),
-            ("create", "routes", gateway),
-            ("patch", "routes", gateway),
-            ("get", "ingresses.config.openshift.io", ""),
-        ],
-    )
 
 
 def sandbox_base_image(config: KitConfig) -> str:
@@ -201,12 +131,6 @@ def _run_build(config: KitConfig) -> tuple[str, str]:
 
 def build_openshell(config: KitConfig) -> None:
     """Create or update the sandbox BuildConfig and run a binary build."""
-    require_permissions(
-        [
-            ("create", resource, config.namespace)
-            for resource in ("buildconfigs", "imagestreams", "builds", "builds/instantiatebinary")
-        ]
-    )
     log.run(
         [
             "oc",
@@ -250,68 +174,49 @@ def build_openshell(config: KitConfig) -> None:
     log.info("Next: make deploy-openshell")
 
 
-def _gateway_secret_data(config: KitConfig) -> dict[str, str]:
-    """Return the gateway mTLS secret data, or an empty dict when unreadable."""
-    result = oc(
-        "get", "secret", GATEWAY_SECRET, "-n", config.openshell_namespace, "-o", "json", check=False, capture=True
-    )
-    if result.returncode != 0:
-        return {}
-    try:
-        return json.loads(result.stdout or "{}").get("data", {}) or {}
-    except json.JSONDecodeError:
-        return {}
-
-
-def gateway_url(config: KitConfig) -> str:
-    """Return ``OPENSHELL_GATEWAY_URL`` or the gateway Route URL."""
-    configured = config.environ.get("OPENSHELL_GATEWAY_URL", "").strip()
-    if configured:
-        return configured
-    host = route_host(config.openshell_namespace, GATEWAY_ROUTE)
-    return f"https://{host}" if host else ""
-
-
 def refresh_certs(config: KitConfig, cli) -> None:
     """Write mTLS certificates and register the cluster gateway."""
     log.step("Refreshing openShell client certificates...")
     mtls_dir = config.cli_state / "gateways" / config.gateway_name / "mtls"
-    mtls_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    certs = {
-        key: base64.b64decode(value)
-        for key, value in _gateway_secret_data(config).items()
-        if key in ("ca.crt", "tls.crt", "tls.key")
-    }
-    if len(certs) == 3:
-        for key, content in certs.items():
-            mode = 0o600 if key == "tls.key" else 0o644
-            descriptor = os.open(mtls_dir / key, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(content)
-            os.chmod(mtls_dir / key, mode)
-        log.detail("Certificates refreshed.")
-    elif all((mtls_dir / key).is_file() for key in ("ca.crt", "tls.crt", "tls.key")):
-        log.warn(
-            f"cannot read secret {GATEWAY_SECRET} in {config.openshell_namespace}; "
-            f"keeping the existing certificates in {mtls_dir}."
+    if not log.dry_run():
+        mtls_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for key in ("ca.crt", "tls.crt", "tls.key"):
+        escaped = key.replace(".", "\\.")
+        encoded = (
+            oc(
+                "get",
+                "secret",
+                "openshell-client-tls",
+                "-n",
+                config.openshell_namespace,
+                "-o",
+                f"jsonpath={{.data.{escaped}}}",
+                capture=True,
+            ).stdout
+            or ""
         )
-    elif not log.dry_run():
-        raise KitError(
-            f"ERROR: cannot read secret {GATEWAY_SECRET} in namespace {config.openshell_namespace}.\n"
-            f"{_PERMISSIONS_HINT}"
-        )
+        if log.dry_run():
+            continue
+        mode = 0o600 if key == "tls.key" else 0o644
+        descriptor = os.open(mtls_dir / key, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(base64.b64decode(encoded))
+        os.chmod(mtls_dir / key, mode)
+    log.detail("Certificates refreshed.")
 
     if not cli.connected():
-        url = gateway_url(config)
-        if url:
-            log.step(f"Registering gateway '{config.gateway_name}' at {url}...")
+        host = route_host(config.openshell_namespace, "openshell-gateway")
+        if host:
+            log.step(f"Registering gateway '{config.gateway_name}' at https://{host}...")
             cli.call(["gateway", "remove", config.gateway_name], with_gateway=False, check=False)
-            cli.call(["gateway", "add", url, "--local", "--name", config.gateway_name], with_gateway=False)
+            cli.call(
+                ["gateway", "add", f"https://{host}", "--local", "--name", config.gateway_name],
+                with_gateway=False,
+            )
     if not cli.connected():
         raise KitError(
             f"ERROR: gateway '{config.gateway_name}' is not registered or not reachable over mTLS.\n"
-            "       Check OPENSHELL_GATEWAY_URL or the gateway registration, then run 'make refresh-certs'.\n"
-            f"{_PERMISSIONS_HINT}"
+            "       The gateway is a cluster prerequisite: run scripts/setup-openshell-gateway.sh."
         )
 
 
@@ -319,7 +224,7 @@ def grant_image_pullers(config: KitConfig) -> None:
     """Allow the OpenShell namespace to pull the kit image."""
     log.step(f"Granting image-pull to {config.openshell_namespace} namespace...")
     for service_account in (config.sandbox_sa, "default"):
-        result = oc(
+        oc(
             "policy",
             "add-role-to-user",
             "system:image-puller",
@@ -329,51 +234,20 @@ def grant_image_pullers(config: KitConfig) -> None:
             check=False,
             capture=True,
         )
-        if result.returncode != 0:
-            reason = (result.stderr or result.stdout or "").strip()
-            log.warn(
-                f"cannot grant system:image-puller to {config.openshell_namespace}/{service_account}"
-                f"{f': {reason}' if reason else '.'} The sandbox image may stay unreadable."
-            )
 
 
-def read_secret(namespace: str, name: str, key: str) -> str:
-    """Return a decoded secret entry, or an empty string when absent."""
+def read_secret(namespace: str, name: str, keys: Iterable[str]) -> dict[str, str]:
+    """Read and decode the requested entries without logging Secret contents."""
     result = oc("get", "secret", name, "-n", namespace, "-o", "json", check=False, capture=True)
+    if log.dry_run():
+        return {}
+    if result.returncode:
+        raise KitError(f"Could not read Secret {name!r} in project {namespace!r}.")
     try:
-        data = json.loads(result.stdout or "{}").get("data", {})
-    except json.JSONDecodeError:
-        return ""
-    if key not in data:
-        return ""
-    try:
-        return base64.b64decode(data[key]).decode("utf-8")
-    except (ValueError, UnicodeDecodeError):
-        return ""
-
-
-def load_secrets(config: KitConfig) -> dict[str, str]:
-    """Read MaaS and vector database settings from the configured secrets."""
-    env = dict(config.environ)
-    maas_name = config.values.get("secrets", {}).get("maas_secret_name", "")
-    db_name = env.get("DB_SECRET_NAME") or config.values.get("secrets", {}).get("db_secret_name", "")
-    if maas_name and maas_name != "__MAAS_SECRET_NAME__":
-        for key in ("MAAS_BASE_URL", "MAAS_API_KEY"):
-            value = read_secret(config.namespace, maas_name, key)
-            if value:
-                env[key] = value
-    if db_name and db_name != "__DB_SECRET_NAME__":
-        for key in VECTOR_STORE_KEYS:
-            if env.get(key):
-                continue
-            value = read_secret(config.namespace, db_name, key)
-            if value:
-                env[key] = value
-    for key in ("MILVUS_CA_CERT", "PGVECTOR_CA_CERT", "NEO4J_CA_CERT"):
-        value = env.get(key, "")
-        if value and _PEM_MARKER in value:
-            env[key] = base64.b64encode(value.encode("utf-8")).decode("ascii")
-    return env
+        data = json.loads(result.stdout).get("data", {})
+        return {key: base64.b64decode(data[key], validate=True).decode("utf-8") for key in keys if key in data}
+    except (AttributeError, TypeError, ValueError):
+        raise KitError(f"Could not decode Secret {name!r} in project {namespace!r}.") from None
 
 
 def apply_route(config: KitConfig, host: str) -> None:

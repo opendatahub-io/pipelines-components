@@ -10,15 +10,14 @@ Discovers documents from object storage, extracts text, and indexes chunks into 
 
 | Parameter | Type | Default | Description |
 | --------- | ---- | ------- | ----------- |
-| `maas_secret_name` | `str` | `None` | Name of the secret with MaaS inference credentials ("MAAS_BASE_URL", "MAAS_API_KEY"). |
 | `db_secret_name` | `str` | `None` | Name of the database configuration secret. Set ``db_provider`` for DCH or shared PostgreSQL keys. Existing ``MILVUS_*``, ``PGVECTOR_*``, and ``NEO4J_*`` secrets remain supported. |
-| `embedding_model_id` | `str` | `None` | Embedding model ID served by MaaS. |
+| `embedding_model_id` | `str` | `None` | Embedding model ID from the blueprint. |
 | `input_data_secret_name` | `str` | `None` | Name of the secret with S3 credentials for input data ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_S3_ENDPOINT", "AWS_DEFAULT_REGION"). |
 | `input_data_bucket_name` | `str` | `None` | Name of the S3 bucket containing input data. |
 | `input_data_keys` | `Optional[list[str]]` | `None` | Paths to folders with input documents within bucket, 1-10 of them. Every one is discovered and merged into a single corpus deduplicated by object key; leave empty to use the whole bucket. More than 10 fails the run. |
-| `collection_name` | `Optional[str]` | `None` | Vector store collection to reuse (aligned with ``pattern.json`` ``settings.store_binding.collection_name``). Omit to create a new collection. |
+| `collection_name` | `Optional[str]` | `None` | Vector store collection to reuse (aligned with ``pattern.json`` ``settings.store_binding.collection_name``). Omit or pass an empty string to create a new collection. |
 | `embedding_params` | `Optional[dict]` | `None` | Dict passed to OpenAIEmbeddingParams (default: {}). |
-| `foundation_model_id` | `Optional[str]` | `None` | Generation model used to rebuild Neo4j graph entities. It is supplied by an optimized graph-mode pattern; ignored by non-Neo4j stores. |
+| `foundation_model_id` | `Optional[str]` | `None` | Generation model used to rebuild Neo4j graph entities. Required for direct Neo4j indexing. An optimized graph-mode pattern supplies it. Omit or pass an empty string for vector indexing. |
 | `foundation_model_params` | `Optional[dict]` | `None` | Generation parameters (for example, ``temperature`` and ``max_completion_tokens``) for Neo4j graph extraction. Supplied by an optimized graph-mode pattern; ignored by non-Neo4j stores. |
 | `chunking_method` | `str` | `recursive` | Chunking method (e.g. "recursive"). |
 | `chunk_size` | `int` | `1024` | Maximum chunk size in tokens (128--1024). |
@@ -28,6 +27,9 @@ Discovers documents from object storage, extracts text, and indexes chunks into 
 | `graph_extraction_config` | `Optional[dict]` | `None` | Neo4j graph-extraction settings from an optimized pattern. Ignored by other vector stores. |
 | `preset` | `str` | `speed` | Text extraction quality tier from the optimization run. "speed" (default) disables table structure parsing; "balanced" enables TableFormer table reconstruction. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. Required for DCH and shared PostgreSQL secrets. Omit for legacy prefixed secrets. |
+| `maas_secret_name` | `str` | `""` | MaaS Secret with MAAS_BASE_URL and MAAS_API_KEY. Required for MaaS indexing. Omit for direct indexing. |
+| `embedding_model_secret_name` | `str` | `""` | Direct embedding Secret with OPENAI_BASE_URL, OPENAI_MODEL, and optional OPENAI_API_KEY. |
+| `generation_model_secret_name` | `str` | `""` | Direct generation Secret for Neo4j graph extraction with OPENAI_BASE_URL, OPENAI_MODEL, and optional OPENAI_API_KEY. |
 
 ## Metadata 🗂️
 
@@ -50,7 +52,7 @@ Discovers documents from object storage, extracts text, and indexes chunks into 
   - documents_discovery
   - data_indexing
   - autorag
-- **Last Verified**: 2026-11-27 00:00:00+00:00
+- **Last Verified**: 2026-11-30 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:

@@ -89,7 +89,8 @@ def load_credentials(config: AgentConfig) -> None:
         keys to resolve.
     """
     provider_keys = PROVIDER_KEYS.get((config.provider_type or "").lower(), ())
-    missing = [key for key in (*MAAS_KEYS, *provider_keys) if not os.environ.get(key)]
+    model_keys = MAAS_KEYS if config.model_mode == "maas" else ()
+    missing = [key for key in (*model_keys, *provider_keys) if not os.environ.get(key)]
     if not missing:
         return
     if not _running_in_cluster():

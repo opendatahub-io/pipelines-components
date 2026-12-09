@@ -6,7 +6,7 @@
 
 Search space preparation and validation for AutoRAG experiments.
 
-Resolves and validates the requested MaaS models, builds the AutoRAG search space, and writes it as a JSON report. This step runs *before* text extraction so that unresponsive or misconfigured models fail the experiment fast, before any heavy document processing is performed.
+Resolves and validates the requested MaaS or direct models, builds the AutoRAG search space, and writes it as a JSON report. This step runs *before* text extraction so that unresponsive or misconfigured models fail the experiment fast, before any heavy document processing is performed.
 
 It also surfaces the language AutoRAG detects from the benchmark questions, so text extraction can pick the matching OCR model bundle.
 
@@ -16,11 +16,15 @@ It also surfaces the language AutoRAG detects from the benchmark questions, so t
 | --------- | ---- | ------- | ----------- |
 | `test_data` | `dsl.Input[dsl.Artifact]` | `None` | Input artifact with benchmark questions and expected answers. Used for language detection during search-space preparation. |
 | `search_space_report` | `dsl.Output[dsl.Artifact]` | `None` | Output artifact for the JSON search space report. |
-| `embedding_models` | `List[str]` | `None` | List of embedding model identifiers to try. |
-| `generation_models` | `List[str]` | `None` | List of generation model identifiers to try. |
+| `model_bindings` | `dsl.Output[dsl.Artifact]` | `None` | Output artifact with the selected endpoint URLs, Secret names, and candidate model IDs. |
+| `embedding_models` | `Optional[List[str]]` | `None` | MaaS embedding candidate IDs. Omit or pass an empty list in direct mode. |
+| `generation_models` | `Optional[List[str]]` | `None` | MaaS generation candidate IDs. Omit or pass an empty list in direct mode. |
 | `component_status` | `dsl.Output[dsl.Artifact]` | `None` | Output artifact containing stage-level progress tracking. |
 | `preset` | `str` | `speed` | Pipeline quality tier. "speed" (default) uses recursive chunking without contextual enrichment. "balanced" uses hybrid chunking with LLM contextual enrichment in the search space. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. Omit only for legacy provider-prefixed secrets. |
+| `maas_secret_name` | `str` | `""` | MaaS connection Secret reference. |
+| `embedding_model_secret_name` | `str` | `""` | Direct embedding Secret reference. |
+| `generation_model_secret_name` | `str` | `""` | Direct generation Secret reference. |
 
 ## Outputs 📤
 
@@ -69,7 +73,7 @@ def example_pipeline():
   - autorag
   - search-space
   - optimization
-- **Last Verified**: 2026-11-27 00:00:00+00:00
+- **Last Verified**: 2026-11-30 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:

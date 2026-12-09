@@ -613,6 +613,7 @@ class MlflowPatternLogger:
         active_evaluators: Any = (),
         embedding_models: Any = (),
         generation_models: Any = (),
+        model_bindings: Any = None,
         test_data_key: str = "",
         input_data_bucket_name: str = "",
         input_data_keys: Any = (),
@@ -639,6 +640,7 @@ class MlflowPatternLogger:
                     "evaluators": ",".join(sorted(str(e) for e in active_evaluators)),
                     "embedding_model_candidates": list(embedding_models),
                     "generation_model_candidates": list(generation_models),
+                    **({"model_bindings": model_bindings} if model_bindings else {}),
                     "test_data_key": test_data_key,
                     "input_data_bucket_name": input_data_bucket_name,
                     "input_data_keys": list(input_data_keys),
@@ -725,6 +727,19 @@ class MlflowPatternLogger:
         except Exception as exc:
             self._child_run_errors.append(f"{name}: {exc}")
             logger.exception("MLflow logging failed for pattern %s; continuing.", name)
+
+    def log_winning_models(self, settings: dict[str, Any]) -> None:
+        """Record each selected model ID with its noncredential binding."""
+        if not self.enabled:
+            return
+        winners = {
+            role: {**settings[role]["binding"], "model_id": settings[role]["model_id"]}
+            for role in ("embedding", "generation")
+        }
+        try:
+            self._mlflow.log_params(_stringify_params({"winning_model_bindings": winners}))
+        except Exception as exc:
+            self.record_tracking_error(f"log_winning_models: {exc}")
 
     def log_pattern_artifact_pointers(self, rag_patterns_uri: str, pattern_names: list[str]) -> None:
         """Attach KFP-managed S3 locations to the matching pattern child runs.

@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from kfp import dsl
 from kfp.kubernetes import use_secret_as_env
@@ -9,9 +9,83 @@ from kfp_components.components.data_processing.autorag.text_extraction.component
     text_extraction,
 )
 from kfp_components.components.training.autorag.shared.database_connection import SECRET_KEY_TO_ENV
+from kfp_components.components.training.autorag.shared.model_tasks import (
+    MAAS_SECRET_KEYS,
+    mount_direct_model,
+)
+from kfp_components.utils.consts import AUTORAG_IMAGE
 
 MAX_CPUS = "32"
 MAX_MEMORY = "64Gi"
+
+
+@dsl.component(base_image=AUTORAG_IMAGE, install_kfp_package=False)
+def validate_indexing_models(
+    maas_secret_name: str,
+    embedding_model_secret_name: str,
+    generation_model_secret_name: str,
+    embedding_model_id: str,
+    db_provider: str,
+    foundation_model_id: Optional[str] = None,
+    embedding_params: Optional[dict] = None,
+    foundation_model_params: Optional[dict] = None,
+    graph_extraction_config: Optional[dict] = None,
+    input_data_keys: Optional[list[str]] = None,
+    collection_name: Optional[str] = None,
+) -> NamedTuple(
+    "IndexingInputs",
+    [
+        ("mode", str),
+        ("input_data_keys", list[str]),
+        ("embedding_params", dict),
+        ("foundation_model_params", dict),
+        ("graph_extraction_config", dict),
+        ("collection_name", str),
+        ("foundation_model_id", str),
+    ],
+):
+    """Validate model selection and resolve concrete inputs for the indexing branches.
+
+    Args:
+        maas_secret_name: MaaS Secret name for MaaS indexing.
+        embedding_model_secret_name: Secret name for the direct embedding model.
+        generation_model_secret_name: Secret name for the direct generation model in Neo4j indexing.
+        embedding_model_id: Embedding model ID from the indexing blueprint.
+        db_provider: Database provider to resolve using the mounted database Secret.
+        foundation_model_id: Generation model ID required for direct Neo4j indexing.
+        embedding_params: Embedding model settings from the indexing blueprint.
+        foundation_model_params: Generation model settings for Neo4j entity extraction.
+        graph_extraction_config: Graph extraction settings for Neo4j indexing.
+        input_data_keys: Object key prefixes for documents in the input bucket.
+        collection_name: Existing vector store collection to reuse.
+
+    Returns:
+        Named tuple with the indexing ``mode`` (``maas``, ``direct``, or ``direct-graph``),
+        document prefixes in ``input_data_keys``, model settings in ``embedding_params``
+        and ``foundation_model_params``, Neo4j settings in ``graph_extraction_config``,
+        the target ``collection_name``, and the ``foundation_model_id`` for graph extraction.
+        Omitted inputs are returned as empty lists, dictionaries, or strings of the corresponding type.
+    """
+    from kfp_components.components.training.autorag.shared.database_connection import normalize_connection
+    from kfp_components.components.training.autorag.shared.model_selection import require_text, validate_model_selection
+
+    graph = normalize_connection(db_provider) == "neo4j"
+    mode = validate_model_selection(
+        maas_secret_name, embedding_model_secret_name, generation_model_secret_name, graph=graph
+    )
+    require_text("embedding_model_id", embedding_model_id)
+    if mode == "direct-graph":
+        require_text("foundation_model_id", foundation_model_id)
+
+    return (
+        mode,
+        input_data_keys or [],
+        embedding_params or {},
+        foundation_model_params or {},
+        graph_extraction_config or {},
+        collection_name or "",
+        foundation_model_id or "",
+    )
 
 
 @dsl.pipeline(
@@ -24,7 +98,6 @@ MAX_MEMORY = "64Gi"
     ),
 )
 def documents_indexing_pipeline(
-    maas_secret_name: str,
     db_secret_name: str,
     embedding_model_id: str,
     input_data_secret_name: str,
@@ -42,6 +115,9 @@ def documents_indexing_pipeline(
     graph_extraction_config: Optional[dict] = None,
     preset: str = "speed",
     db_provider: str = "",
+    maas_secret_name: str = "",
+    embedding_model_secret_name: str = "",
+    generation_model_secret_name: str = "",
 ):
     """Build a production vector index from documents for AutoRAG.
 
@@ -50,12 +126,16 @@ def documents_indexing_pipeline(
     pattern's indexing settings to a production corpus.
 
     Args:
-        maas_secret_name: Name of the secret with MaaS inference credentials
-            ("MAAS_BASE_URL", "MAAS_API_KEY").
+        maas_secret_name: MaaS Secret with MAAS_BASE_URL and MAAS_API_KEY. Required for MaaS indexing.
+            Omit for direct indexing.
+        embedding_model_secret_name: Direct embedding Secret with OPENAI_BASE_URL, OPENAI_MODEL,
+            and optional OPENAI_API_KEY.
+        generation_model_secret_name: Direct generation Secret for Neo4j graph extraction with
+            OPENAI_BASE_URL, OPENAI_MODEL, and optional OPENAI_API_KEY.
         db_secret_name: Name of the database configuration secret. Set ``db_provider``
             for DCH or shared PostgreSQL keys. Existing ``MILVUS_*``,
             ``PGVECTOR_*``, and ``NEO4J_*`` secrets remain supported.
-        embedding_model_id: Embedding model ID served by MaaS.
+        embedding_model_id: Embedding model ID from the blueprint.
         input_data_secret_name: Name of the secret with S3 credentials for input data
             ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_S3_ENDPOINT", "AWS_DEFAULT_REGION").
         input_data_bucket_name: Name of the S3 bucket containing input data.
@@ -64,10 +144,11 @@ def documents_indexing_pipeline(
             leave empty to use the whole bucket. More than 10 fails the run.
         collection_name: Vector store collection to reuse (aligned with
             ``pattern.json`` ``settings.store_binding.collection_name``).
-            Omit to create a new collection.
+            Omit or pass an empty string to create a new collection.
         embedding_params: Dict passed to OpenAIEmbeddingParams (default: {}).
         foundation_model_id: Generation model used to rebuild Neo4j graph entities.
-            It is supplied by an optimized graph-mode pattern; ignored by non-Neo4j stores.
+            Required for direct Neo4j indexing. An optimized graph-mode pattern supplies it.
+            Omit or pass an empty string for vector indexing.
         foundation_model_params: Generation parameters (for example, ``temperature``
             and ``max_completion_tokens``) for Neo4j graph extraction. Supplied by an
             optimized graph-mode pattern; ignored by non-Neo4j stores.
@@ -91,9 +172,27 @@ def documents_indexing_pipeline(
         db_provider: DCH provider: postgres (PGVector), milvus, or neo4j. Required
             for DCH and shared PostgreSQL secrets. Omit for legacy prefixed secrets.
     """
+    validated_inputs = validate_indexing_models(
+        maas_secret_name=maas_secret_name,
+        embedding_model_secret_name=embedding_model_secret_name,
+        generation_model_secret_name=generation_model_secret_name,
+        embedding_model_id=embedding_model_id,
+        foundation_model_id=foundation_model_id,
+        collection_name=collection_name,
+        db_provider=db_provider,
+        embedding_params=embedding_params,
+        foundation_model_params=foundation_model_params,
+        graph_extraction_config=graph_extraction_config,
+        input_data_keys=input_data_keys,
+    )
+    validated_inputs.set_caching_options(False)
+    validated_inputs.set_cpu_request("0.5").set_memory_request("512Mi").set_cpu_limit("1").set_memory_limit("1Gi")
+    use_secret_as_env(validated_inputs, db_secret_name, SECRET_KEY_TO_ENV, optional=True)
+    model_mode = validated_inputs.outputs["mode"]
+
     documents_discovery_task = documents_discovery(
         input_data_bucket_name=input_data_bucket_name,
-        input_data_keys=input_data_keys,
+        input_data_keys=validated_inputs.outputs["input_data_keys"],
         sampling_enabled=False,
     )
     documents_discovery_task.set_caching_options(False)
@@ -114,25 +213,6 @@ def documents_indexing_pipeline(
         MAX_MEMORY
     )
 
-    documents_indexing_task = documents_indexing(
-        db_provider=db_provider,
-        embedding_params=embedding_params,
-        embedding_model_id=embedding_model_id,
-        foundation_model_id=foundation_model_id,
-        foundation_model_params=foundation_model_params,
-        extracted_text=text_extraction_task.outputs["extracted_text"],
-        chunking_method=chunking_method,
-        chunk_size=chunk_size,
-        chunk_overlap=chunk_overlap,
-        batch_size=batch_size,
-        collection_name=collection_name,
-        graph_extraction_config=graph_extraction_config,
-    )
-    documents_indexing_task.set_caching_options(False)
-    documents_indexing_task.set_cpu_request("2").set_memory_request("8Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
-        MAX_MEMORY
-    )
-
     def set_input_data_secrets(task, secret_name):
         use_secret_as_env(
             task,
@@ -148,22 +228,40 @@ def documents_indexing_pipeline(
     set_input_data_secrets(documents_discovery_task, input_data_secret_name)
     set_input_data_secrets(text_extraction_task, input_data_secret_name)
 
-    # MaaS inference credentials.
-    use_secret_as_env(
-        documents_indexing_task,
-        secret_name=maas_secret_name,
-        secret_key_to_env={
-            "MAAS_BASE_URL": "MAAS_BASE_URL",
-            "MAAS_API_KEY": "MAAS_API_KEY",
-        },
-    )
-    # Vector database configuration: one secret, backend chosen from the key prefix.
-    use_secret_as_env(
-        documents_indexing_task,
-        secret_name=db_secret_name,
-        secret_key_to_env=SECRET_KEY_TO_ENV,
-        optional=True,
-    )
+    def index_documents(**model_inputs):
+        task = documents_indexing(
+            db_provider=db_provider,
+            embedding_params=validated_inputs.outputs["embedding_params"],
+            embedding_model_id=embedding_model_id,
+            foundation_model_id=validated_inputs.outputs["foundation_model_id"],
+            foundation_model_params=validated_inputs.outputs["foundation_model_params"],
+            extracted_text=text_extraction_task.outputs["extracted_text"],
+            chunking_method=chunking_method,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+            batch_size=batch_size,
+            collection_name=validated_inputs.outputs["collection_name"],
+            graph_extraction_config=validated_inputs.outputs["graph_extraction_config"],
+            **model_inputs,
+        )
+        task.set_caching_options(False)
+        task.set_cpu_request("2").set_memory_request("8Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(MAX_MEMORY)
+        use_secret_as_env(task, db_secret_name, SECRET_KEY_TO_ENV, optional=True)
+        return task
+
+    with dsl.If(model_mode == "maas", name="indexing-with-maas-model"):
+        task = index_documents(maas_secret_name=maas_secret_name)
+        use_secret_as_env(task, maas_secret_name, MAAS_SECRET_KEYS)
+    with dsl.Elif(model_mode == "direct-graph", name="indexing-graph-with-direct-model"):
+        task = index_documents(
+            embedding_model_secret_name=embedding_model_secret_name,
+            generation_model_secret_name=generation_model_secret_name,
+        )
+        mount_direct_model(task, "embedding", embedding_model_secret_name)
+        mount_direct_model(task, "generation", generation_model_secret_name)
+    with dsl.Else(name="indexing-with-direct-model"):
+        task = index_documents(embedding_model_secret_name=embedding_model_secret_name)
+        mount_direct_model(task, "embedding", embedding_model_secret_name)
 
 
 if __name__ == "__main__":
