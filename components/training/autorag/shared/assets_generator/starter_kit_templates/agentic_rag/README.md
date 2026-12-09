@@ -11,7 +11,66 @@ The application exposes `POST /v1/responses` and `GET /health`. The agent can
 call `rewrite_query` to refine a search, call `retriever` to fetch documents,
 and answer using the evidence found.
 
-## OpenShell deployment
+## Deploy on OpenShift (default)
+
+`make build-native` builds the kit image on the cluster into the namespace's
+internal registry; `make deploy-native` runs it as a Deployment, Service, and
+Route. No OpenShell gateway, no local container tooling, and the same
+`agent_config.json` and project Secrets as the OpenShell path.
+
+### Requirements
+
+- `oc` logged in with edit (or admin) permissions in the target namespace.
+- The MaaS and vector-database Secrets named in `agent_config.json`
+  (`secrets.maas_secret_name`/`secrets.db_secret_name`) in that namespace,
+  with the serving key names (`MAAS_BASE_URL`/`MAAS_API_KEY`,
+  `MILVUS_*`/`PGVECTOR_*`/`NEO4J_*`).
+
+### Build, deploy, and verify
+
+The application name and namespace resolve from the same inputs as the
+OpenShell path (see [Deployment inputs](#deployment-inputs)). Rebuild after
+editing sources or dependencies; `make deploy-native` alone re-applies
+`agent_config.json` changes.
+
+```bash
+make build-native
+make deploy-native
+```
+
+`make deploy-native` waits for the rollout and prints the agent URL. Verify:
+
+```bash
+TOKEN=$(oc create token <app-name>-caller -n <namespace> --duration=1h)
+ROUTE=$(oc get route <app-name> -n <namespace> -o jsonpath='{.spec.host}')
+
+curl -sf "https://$ROUTE/health"
+curl -sf "https://$ROUTE/v1/responses" \
+  -H "X-Api-Key: $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"input": "What is AutoRAG?"}'
+```
+
+If `/v1/responses` returns 401 for a valid token, a cluster administrator
+must grant the agent ServiceAccount `system:auth-delegator` (one-time,
+cluster-scoped):
+
+```bash
+oc adm policy add-cluster-role-to-user system:auth-delegator -z <app-name> -n <namespace>
+```
+
+Pass `IMAGE=<image>` to `make deploy-native` to deploy another image.
+
+### Undeploy
+
+```bash
+make undeploy-native
+```
+
+## OpenShell deployment (optional)
+
+The sandbox-based alternative — requires the OpenShell gateway and the
+cluster prerequisites below.
 
 ### Prerequisites
 
@@ -57,7 +116,9 @@ the Containerfile `BASE_IMAGE` default.
 
 ### Deployment inputs
 
-Deployment settings live under `deployment:` in `values.yaml`.
+Deployment settings live under `deployment:` in `values.yaml`. Application
+name and namespace apply to both deployment paths; the rest only affect
+`make deploy-openshell`.
 
 | Input | values.yaml key | Environment | Default |
 | --- | --- | --- | --- |

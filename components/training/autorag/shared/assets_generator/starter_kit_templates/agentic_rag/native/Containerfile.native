@@ -1,0 +1,19 @@
+ARG BASE_IMAGE=registry.redhat.io/ubi9/python-312@sha256:ff373f4b42b662e99954adea770ca87b4ea963186cc752174ccb94aa08fa702d
+
+FROM ${BASE_IMAGE}
+COPY --from=ghcr.io/astral-sh/uv@sha256:fc93e9ecd7218e9ec8fba117af89348eef8fd2463c50c13347478769aaedd0ce /uv /usr/local/bin/uv
+
+WORKDIR /opt/app-root/inference
+COPY pyproject.toml uv.lock ./
+COPY src/ src/
+COPY main.py auth_wrapper.py ./
+
+RUN uv venv /opt/app-root/venv --python 3.12 && \
+    uv export --locked --no-dev --no-emit-project --no-hashes > /opt/app-root/requirements.txt && \
+    uv pip install --python /opt/app-root/venv/bin/python --no-cache -r /opt/app-root/requirements.txt
+
+ENV PATH="/opt/app-root/venv/bin:${PATH}" \
+    PYTHONPATH=/opt/app-root/inference/src \
+    PORT=8080
+EXPOSE 8080
+CMD ["uvicorn", "auth_wrapper:app", "--host", "0.0.0.0", "--port", "8080"]
