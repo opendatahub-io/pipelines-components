@@ -12,7 +12,6 @@ The application exposes `POST /v1/responses` and `GET /health`. The agent can
 call `rewrite_query` to refine a search, call `retriever` to fetch documents,
 and answer using the evidence found.
 
-
 ## OpenShell deployment
 
 ### Prerequisites
