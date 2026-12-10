@@ -2,9 +2,11 @@ import os
 
 DEFAULT_AUTOML_IMAGE = "quay.io/opendatahub/odh-automl:odh-stable"
 DEFAULT_AUTORAG_IMAGE = "quay.io/opendatahub/odh-autorag:odh-stable"
+DEFAULT_AUTORAG_GPU_IMAGE = "quay.io/opendatahub/odh-autorag-gpu:odh-stable"
 
 AUTOML_IMAGE = os.getenv("RELATED_IMAGE_ODH_AUTOML_IMAGE", DEFAULT_AUTOML_IMAGE)
 AUTORAG_IMAGE = os.getenv("RELATED_IMAGE_ODH_AUTORAG_IMAGE", DEFAULT_AUTORAG_IMAGE)
+AUTORAG_GPU_IMAGE = os.getenv("RELATED_IMAGE_ODH_AUTORAG_GPU_IMAGE", DEFAULT_AUTORAG_GPU_IMAGE)
 
 DEFAULT_RAY_RAG_BASE_IMAGE = (
     "registry.redhat.io/rhoai/odh-pipeline-runtime-datascience-cpu-py312-rhel9"

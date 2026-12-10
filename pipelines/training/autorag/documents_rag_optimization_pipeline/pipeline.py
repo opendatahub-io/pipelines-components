@@ -1,6 +1,6 @@
 from typing import NamedTuple, Optional
 
-from kfp import dsl
+from kfp import dsl, kubernetes
 from kfp.kubernetes import use_secret_as_env
 from kfp_components.components.data_processing.autorag.documents_discovery import (
     documents_discovery,
@@ -26,10 +26,25 @@ from kfp_components.components.training.autorag.shared.model_tasks import (
     MAAS_SECRET_KEYS,
     mount_direct_model,
 )
-from kfp_components.utils.consts import AUTORAG_IMAGE
+from kfp_components.utils.consts import AUTORAG_GPU_IMAGE, AUTORAG_IMAGE
 
 MAX_CPUS = "32"
 MAX_MEMORY = "64Gi"
+GPU_RESOURCE = "nvidia.com/gpu"
+CUDA_ARCH_AFFINITY = [
+    {
+        "key": "kubernetes.io/arch",
+        "operator": "In",
+        "values": ["amd64", "arm64"],
+    }
+]
+
+S3_SECRET_ENV_KEYS = {
+    "AWS_ACCESS_KEY_ID": "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY": "AWS_SECRET_ACCESS_KEY",
+    "AWS_S3_ENDPOINT": "AWS_S3_ENDPOINT",
+    "AWS_DEFAULT_REGION": "AWS_DEFAULT_REGION",
+}
 
 # Template name; Neo4j uses the -graph variant.
 PIPELINE_NAME = "documents-rag-optimization-pipeline"
@@ -100,6 +115,7 @@ def documents_rag_optimization_pipeline(
     db_provider: str = "",
     embedding_model_secret_name: str = "",
     generation_model_secret_name: str = "",
+    gpu_acceleration: bool = False,
 ):
     """Automated system for building and optimizing Retrieval-Augmented Generation (RAG) applications.
 
@@ -149,12 +165,17 @@ def documents_rag_optimization_pipeline(
             for ``speed`` and Unitxt plus RAGAS outputs for ``balanced``.
         optimization_max_rag_patterns: Maximum number of optimization iterations
             and published RAG patterns (4-10, default 5).
-        preset: Pipeline quality tier. "speed" (default) uses recursive chunking,
-            no table structure parsing, and no contextual enrichment. "balanced"
-            enables Docling table layout parsing, hybrid chunking, and LLM
-            contextual enrichment. Both presets use the same resource tier.
+        preset: Extraction and optimization quality tier. "speed" (default) uses
+            recursive chunking, no table structure parsing, and no contextual
+            enrichment. "balanced" enables Docling table layout parsing, hybrid
+            chunking, and LLM contextual enrichment. Orthogonal to
+            ``gpu_acceleration``.
         db_provider: DCH provider: postgres (PGVector), milvus, or neo4j. Required
             for DCH and shared PostgreSQL secrets. Omit for legacy prefixed secrets.
+        gpu_acceleration: When True, run Docling text extraction on one NVIDIA GPU.
+            Only the extraction task requests ``nvidia.com/gpu``. Defaults to False
+            (CPU extraction) and works with either quality preset. The pipeline
+            saves this choice as the indexing default in ``pattern.json``.
     MLflow logging:
         Runs are tracked in MLflow automatically when the cluster's MLflow integration
         is enabled; there is no parameter to turn it on. The platform injects the
@@ -234,19 +255,42 @@ def documents_rag_optimization_pipeline(
     model_bindings = dsl.OneOf(maas_preparation.outputs["model_bindings"], direct_preparation.outputs["model_bindings"])
 
     # Consuming the detected language orders extraction after model preparation.
-    text_extraction_task = text_extraction(
-        documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
-        preset=preset,
-        ocr_lang=ocr_lang,
-    )
-    for name, value in EXTRACTION_THREAD_LIMITS.items():
-        text_extraction_task.set_env_variable(name, value)
+    with dsl.If(gpu_acceleration == True, name="gpu-extraction"):  # noqa: E712
+        gpu_extraction_task = text_extraction(
+            documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
+            preset=preset,
+            gpu_acceleration=True,
+            ocr_lang=ocr_lang,
+        )
+        gpu_extraction_task.set_caching_options(False)
+        gpu_extraction_task.set_cpu_request("4").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
+            MAX_MEMORY
+        )
+        use_secret_as_env(gpu_extraction_task, input_data_secret_name, S3_SECRET_ENV_KEYS, optional=True)
+        gpu_extraction_task.set_accelerator_type(GPU_RESOURCE).set_accelerator_limit(1)
+        gpu_extraction_task.set_container_image(AUTORAG_GPU_IMAGE)
+        kubernetes.add_node_affinity(gpu_extraction_task, match_expressions=CUDA_ARCH_AFFINITY)
 
-    text_extraction_task.set_caching_options(False)
-    text_extraction_task.set_cpu_request("4").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
-        MAX_MEMORY
+    with dsl.Else(name="cpu-extraction"):
+        cpu_extraction_task = text_extraction(
+            documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
+            preset=preset,
+            gpu_acceleration=False,
+            ocr_lang=ocr_lang,
+        )
+        cpu_extraction_task.set_caching_options(False)
+        cpu_extraction_task.set_cpu_request("4").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
+            MAX_MEMORY
+        )
+        use_secret_as_env(cpu_extraction_task, input_data_secret_name, S3_SECRET_ENV_KEYS, optional=True)
+
+    for task in (gpu_extraction_task, cpu_extraction_task):
+        for name, value in EXTRACTION_THREAD_LIMITS.items():
+            task.set_env_variable(name, value)
+
+    extracted_text = dsl.OneOf(
+        gpu_extraction_task.outputs["extracted_text"], cpu_extraction_task.outputs["extracted_text"]
     )
-    extracted_text = text_extraction_task.outputs["extracted_text"]
 
     def optimize(report, **model_inputs):
         task = rag_templates_optimization(
@@ -265,6 +309,7 @@ def documents_rag_optimization_pipeline(
             test_data_key=test_data_key,
             input_data_keys=input_data_keys,
             preset=preset,
+            gpu_acceleration=gpu_acceleration,
             pipeline_name=PIPELINE_NAME,
             run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER,
             run_name=dsl.PIPELINE_JOB_NAME_PLACEHOLDER,
@@ -297,7 +342,7 @@ def documents_rag_optimization_pipeline(
         mount_direct_model(task, "embedding", embedding_model_secret_name)
         mount_direct_model(task, "generation", generation_model_secret_name)
 
-    # Object storage credentials for document discovery and text extraction.
+    # Object storage credentials for document discovery; extraction branches attach their own.
     use_secret_as_env(
         documents_discovery_task,
         secret_name=input_data_secret_name,
@@ -320,18 +365,6 @@ def documents_rag_optimization_pipeline(
         },
         optional=True,
     )
-    use_secret_as_env(
-        text_extraction_task,
-        secret_name=input_data_secret_name,
-        secret_key_to_env={
-            "AWS_ACCESS_KEY_ID": "AWS_ACCESS_KEY_ID",
-            "AWS_SECRET_ACCESS_KEY": "AWS_SECRET_ACCESS_KEY",
-            "AWS_S3_ENDPOINT": "AWS_S3_ENDPOINT",
-            "AWS_DEFAULT_REGION": "AWS_DEFAULT_REGION",
-        },
-        optional=True,
-    )
-
     use_secret_as_env(
         component_stage_map_task,
         db_secret_name,

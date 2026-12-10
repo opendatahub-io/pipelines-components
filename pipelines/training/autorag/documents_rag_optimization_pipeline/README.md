@@ -28,10 +28,11 @@ The first task validates the model selection. MaaS mode requires a MaaS Secret a
 | `input_data_keys` | `list[str]` | `[]` | Up to ten object-key prefixes for input documents in the input data bucket. Every location is discovered and merged into one deduplicated corpus. |
 | `optimization_metric` | `str` | `overall_score` | Quality metric used to rank RAG patterns. Use an evaluator-qualified value such as ``"unitxt:faithfulness"``, ``"ragas:context_precision"``, or ``"custom:overall_score"`` (default). The ``speed`` preset supports Unitxt and custom metrics; ``balanced`` also supports RAGAS metrics. ``custom:overall_score`` aggregates Unitxt outputs for ``speed`` and Unitxt plus RAGAS outputs for ``balanced``. |
 | `optimization_max_rag_patterns` | `int` | `5` | Maximum number of optimization iterations and published RAG patterns (4-10, default 5). |
-| `preset` | `str` | `speed` | Pipeline quality tier. "speed" (default) uses recursive chunking, no table structure parsing, and no contextual enrichment. "balanced" enables Docling table layout parsing, hybrid chunking, and LLM contextual enrichment. Both presets use the same resource tier. |
+| `preset` | `str` | `speed` | Extraction and optimization quality tier. "speed" (default) uses recursive chunking, no table structure parsing, and no contextual enrichment. "balanced" enables Docling table layout parsing, hybrid chunking, and LLM contextual enrichment. Orthogonal to ``gpu_acceleration``. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. Required for DCH and shared PostgreSQL secrets. Omit for legacy prefixed secrets. |
 | `embedding_model_secret_name` | `str` | `""` | Direct embedding Secret with OPENAI_BASE_URL, OPENAI_MODEL and optional OPENAI_API_KEY. |
 | `generation_model_secret_name` | `str` | `""` | Direct generation Secret with the same fields. |
+| `gpu_acceleration` | `bool` | `False` | When True, run Docling text extraction on one NVIDIA GPU. Only the extraction task requests ``nvidia.com/gpu``. Defaults to False (CPU extraction) and works with either quality preset. The pipeline saves this choice as the indexing default in ``pattern.json``. |
 
 ## Metadata 🗂️
 
@@ -66,6 +67,49 @@ The first task validates the model selection. MaaS mode requires a MaaS Secret a
     - Mateusz-Switala
 
 <!-- custom-content -->
+
+### Text extraction resources
+
+| Mode | CPU request | Host memory request | GPU request |
+| --- | --- | --- | --- |
+| CPU (default) | 4 CPUs | 16 GiB | 0 |
+| GPU (`gpu_acceleration=true`) | 4 CPUs | 16 GiB | 1 `nvidia.com/gpu` |
+
+Both modes have limits of 32 CPUs and 64 GiB of host memory. GPU memory depends
+on the NVIDIA device assigned to the pod.
+
+### Two-image extraction runtime
+
+The default pipeline image uses the Red Hat CPU Torch 2.15 base and runs every
+pipeline task except GPU-accelerated text extraction. When
+`gpu_acceleration=true`, only the text-extraction branch switches to a second
+image built by `Containerfile.gpu`. That image uses the Red Hat CUDA 13.0 /
+Torch 2.15 base and installs `requirements-gpu.txt` before
+`requirements-gpu-text-extraction.txt`. The extraction lock contains only the
+Docling/RapidOCR, S3, KFP, and status-tracking runtime. It omits the Torch
+packages already supplied by the CUDA base and GPU lock, so it cannot reinstall
+the CPU flavor. The CUDA image is published for Linux AMD64 and ARM64, and its
+extraction task carries a matching node affinity.
+
+The GPU build checks the extraction imports plus Torch CUDA and ONNX Runtime
+CUDA support without requiring a GPU on the build worker. The CPU build retains
+the existing all-architecture requirements and does not install the GPU lockfile.
+
+Regenerate the application lockfile with:
+
+```bash
+make pipeline-requirements PIPELINE=pipelines/training/autorag/documents_rag_optimization_pipeline
+```
+
+To regenerate the GPU lockfile, run this from the pipeline directory.
+
+```bash
+uv pip compile requirements-gpu.in --no-deps --generate-hashes --emit-index-url \
+  --no-header --universal --python-version 3.12 --output-file requirements-gpu.txt
+```
+
+The CUDA package index URL ends in `/simple`. The `/simple/torch/` URL is only
+the package listing for Torch. The inference image uses its own CPU requirements.
 
 ### Progress and dashboard artifacts
 
