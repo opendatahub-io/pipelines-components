@@ -1,0 +1,58 @@
+# This container is used to run the AutoRAG components of the training pipeline.
+
+ARG DOCLING_OGX_MODELCAR="registry.redhat.io/rhai/modelcar-redhatai-ogx-distribution:3.0@sha256:63f710736cbd083ffeeb8bd90686727c63cc5ab8be373dcf1b202a5411909d77"
+ARG WHISPER_MODELCAR="registry.redhat.io/rhai/modelcar-redhatai-whisper-tiny:3.0"
+ARG BASE_IMAGE=quay.io/aipcc/base-images/cuda13.0-torch2.15-el9.8:1795750037
+
+FROM ${DOCLING_OGX_MODELCAR} AS docling-ogx-modelcar
+FROM ${WHISPER_MODELCAR} AS whisper-modelcar
+FROM ${BASE_IMAGE} AS builder
+RUN mkdir /tmp/kfp-src /tmp/dist
+COPY pyproject.toml README.md __init__.py /tmp/kfp-src/
+COPY components/ /tmp/kfp-src/components/
+COPY pipelines/ /tmp/kfp-src/pipelines/
+COPY utils/ /tmp/kfp-src/utils/
+RUN pip install --no-cache-dir setuptools==80.10.2 && \
+    pip wheel --no-deps --no-build-isolation -w /tmp/dist /tmp/kfp-src/
+
+FROM ${BASE_IMAGE}
+
+COPY --from=builder /tmp/dist/kfp_components-*.whl /tmp/
+RUN pip install --no-cache-dir --no-deps /tmp/kfp_components-*.whl
+
+COPY pipelines/training/autorag/documents_rag_optimization_pipeline/requirements-gpu.txt /tmp/
+COPY pipelines/training/autorag/documents_rag_optimization_pipeline/requirements-gpu-text-extraction.txt /tmp/
+
+## TODO: Ensure build isolation
+# Install the CUDA wheels before the text-extraction stack.
+# The extraction lock omits CPU replacements for these packages, and --no-deps
+# prevents pip from pulling them back in. ai4rag is installed without its
+# optimization-only base dependencies; a direct import check validates the
+# extraction closure. The build worker has no GPU, so check compiled CUDA
+# support rather than torch.cuda.is_available().
+RUN pip install --no-cache-dir --no-deps -r /tmp/requirements-gpu.txt && \
+    pip install --no-cache-dir --no-deps -r /tmp/requirements-gpu-text-extraction.txt && \
+    python -c 'from ai4rag.utils.data.text_extraction import DoclingExtractionConfig, extract_text; from ai4rag.utils.clients.s3 import create_s3_client; from kfp_components.components.training.autorag.shared.component_status import component_status_tracker' && \
+    python -c 'import torch, torchvision, onnxruntime as ort; assert torch.__version__.startswith("2.15."), torch.__version__; assert torch.version.cuda == "13.0", torch.version.cuda; assert "CUDAExecutionProvider" in ort.get_available_providers(), ort.get_available_providers(); print(torch.__version__, torchvision.__version__, ort.get_available_providers())'
+
+# Docling models for offline text extraction (RHAI OGX modelcar). Its /models/docling/models/
+# is already Docling's artifacts layout (docling-project--*/ plus RapidOcr/), so it is copied
+# wholesale. ai4rag resolves OCR models relative to $DOCLING_ARTIFACTS_PATH/RapidOcr/ and
+# raises FileNotFoundError when they are absent.
+# Must match DOCLING_ARTIFACTS_PATH. Do not use /opt/docling-artifacts on aipcc: non-root RUN cannot mkdir there.
+ENV DOCLING_ARTIFACTS_PATH=/opt/app-root/docling-artifacts/models
+ENV HF_MODEL_DIR=/opt/app-root/models/whisper-tiny
+USER root
+RUN mkdir -p /opt/app-root/docling-artifacts/models /opt/app-root/models/whisper-tiny
+COPY --from=docling-ogx-modelcar \
+     /models/docling/models/ \
+     /opt/app-root/docling-artifacts/models/
+# The Whisper modelcar ships a complete Transformers snapshot under /models.
+# Keep it outside Docling's artifact directory and expose the exact local-only
+# path consumed by ai4rag's LocalHuggingFaceAsrPipeline.
+COPY --from=whisper-modelcar \
+     /models/ \
+     /opt/app-root/models/whisper-tiny/
+RUN chown -R 1001:0 /opt/app-root/docling-artifacts /opt/app-root/models && \
+    chmod -R g+rX /opt/app-root/docling-artifacts /opt/app-root/models
+USER default
