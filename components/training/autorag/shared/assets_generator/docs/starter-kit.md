@@ -43,18 +43,21 @@ endpoints. Agentic templates require a chat model that supports tool calling.
 ### Cluster permissions
 
 Deploying as a cluster user (not an administrator) needs the permissions below.
-`make build-openshell` and `make deploy-openshell` check them with
-`oc auth can-i`, fail before changing anything, and list every missing entry.
+Verify them with `oc auth can-i` before deploying; a missing entry fails the
+corresponding step.
 
 | Scope | Permissions |
 |---|---|
-| Starter-kit namespace | `get` secrets, configmaps, pods; `create`/`delete` secrets, serviceaccounts, rolebindings; `create` buildconfigs, imagestreams, builds, `builds/instantiatebinary` |
+| Starter-kit namespace | `get` secrets, configmaps, pods; `create`/`delete` secrets, serviceaccounts, rolebindings; `create`/`patch` buildconfigs, `create` imagestreams, `create` builds, `create` `builds/instantiatebinary`, `get` builds; `create` `serviceaccounts/token` (agent and reviewer tokens) |
 | `openshell` gateway namespace | `get` secret `openshell-client-tls`, `get` route `openshell-gateway`, `get`/`patch` sandboxes (Agent Ops framework annotation); `create` `serviceaccounts/token`; `create`/`patch`/`delete` routes |
 | Cluster scope | `get` `ingresses.config.openshift.io` (Route domain) |
 
 A cluster administrator can grant the gateway-namespace access with the Role and
 RoleBinding below. Save them as `openshell-starter-kit-rbac.yaml`, replacing
-`<username>` with the deploying user:
+`<username>` with the deploying user, `<sandbox-sa>` with the configured sandbox
+ServiceAccount (`openshell-sandbox` unless `OPENSHELL_SANDBOX_SA` is
+customized), and `<agent-route>` with the kit's agent Route name (the
+application name):
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -68,10 +71,19 @@ rules:
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["serviceaccounts/token"]
+    resourceNames: ["<sandbox-sa>"]
     verbs: ["create"]
   - apiGroups: ["route.openshift.io"]
     resources: ["routes"]
-    verbs: ["get", "create", "patch", "delete"]
+    verbs: ["create"]
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    resourceNames: ["openshell-gateway", "<agent-route>"]
+    verbs: ["get"]
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    resourceNames: ["<agent-route>"]
+    verbs: ["patch", "delete"]
   - apiGroups: ["agents.x-k8s.io"]
     resources: ["sandboxes"]
     verbs: ["get", "patch"]
@@ -94,9 +106,8 @@ roleRef:
 oc -n openshell apply -f openshell-starter-kit-rbac.yaml
 ```
 
-Users who cannot read `openshell-client-tls` can reuse certificates provisioned
-in `OPENSHELL_CLI_STATE` (`~/.config/openshell/gateways/openshift/mtls`) and set
-`OPENSHELL_GATEWAY_URL=https://<gateway-host>` to skip the Route lookup.
+`make deploy-openshell` refreshes the certificates from `openshell-client-tls`
+on every run, so read access to that Secret is required for deployment.
 
 ### Gateway registration and certificates
 

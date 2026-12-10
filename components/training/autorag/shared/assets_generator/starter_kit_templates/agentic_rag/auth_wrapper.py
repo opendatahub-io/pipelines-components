@@ -27,9 +27,13 @@ type ASGIApp = Callable[[ASGIMessage, Receive, Send], Awaitable[None]]
 
 log = logging.getLogger("auth_wrapper")
 
-# TokenReview cache: {token_hash: (authenticated: bool, username: str, expires_at: float)}
+# TokenReview denial cache: {token_hash: (authenticated: bool, username: str, expires_at: float)}.
+# Only denials are cached — TokenReview reports no token expiry, so a positive
+# result must never outlive the token it validated (CWE-613). The cache is
+# bounded so distinct invalid credentials cannot grow it without limit (CWE-400).
 _TOKEN_CACHE: dict[str, tuple[bool, str, float]] = {}
 _CACHE_TTL_SECONDS = 300  # 5 minutes
+_MAX_CACHE_ENTRIES = 1024
 
 _K8S_API_URL = getenv("K8S_API_URL", "").strip().rstrip("/")
 _K8S_REVIEWER_TOKEN = getenv("K8S_REVIEWER_TOKEN", "").strip()
@@ -105,12 +109,16 @@ async def _validate_k8s_token(token: str) -> bool:
                 )
                 authenticated = False
 
-            # Cache result (both success and failure)
-            _TOKEN_CACHE[token_hash] = (authenticated, user, now + _CACHE_TTL_SECONDS)
-
             if authenticated:
-                log.info("K8s token authenticated: %s (cached for %ds)", user, _CACHE_TTL_SECONDS)
+                # Never cache a success: the token may expire or be revoked
+                # within the cache TTL, and TokenReview reports no expiry.
+                log.info("K8s token authenticated: %s", user)
                 return True
+
+            # Cache denials only, bounded; evict the oldest entry at capacity.
+            if token_hash not in _TOKEN_CACHE and len(_TOKEN_CACHE) >= _MAX_CACHE_ENTRIES:
+                del _TOKEN_CACHE[next(iter(_TOKEN_CACHE))]
+            _TOKEN_CACHE[token_hash] = (authenticated, user, now + _CACHE_TTL_SECONDS)
         return False
     except Exception as e:
         log.exception("K8s TokenReview failed: %s", str(e))

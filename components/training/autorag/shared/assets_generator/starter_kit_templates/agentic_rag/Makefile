@@ -44,7 +44,7 @@ build-native: ## Build the kit image on the cluster into the internal registry
 	@oc get bc $(APP_NAME) -n $(NAMESPACE) >/dev/null 2>&1 || \
 	  oc new-build --strategy=docker --binary --name=$(APP_NAME) --to=$(APP_NAME):latest -n $(NAMESPACE)
 	oc patch bc $(APP_NAME) -n $(NAMESPACE) \
-	  -p '{"spec":{"strategy":{"dockerStrategy":{"dockerfilePath":"native/Containerfile.native"}}}}'
+	  -p '{"spec":{"strategy":{"dockerStrategy":{"dockerfilePath":"native/Containerfile.native","buildArgs":[]}}}}'
 	oc start-build $(APP_NAME) --from-dir=. -n $(NAMESPACE) --follow
 
 deploy-native: ## Deploy agent as OpenShift Deployment/Service/Route
@@ -54,6 +54,7 @@ deploy-native: ## Deploy agent as OpenShift Deployment/Service/Route
 	  | oc apply -n $(NAMESPACE) -f -
 	oc process -f native/deploy-native.yaml -p NS=$(NAMESPACE) -p APP_NAME=$(APP_NAME) \
 	  -p IMAGE=$(IMAGE) -p CONFIG_NAME=$(CONFIG_NAME) | oc apply -n $(NAMESPACE) -f -
+	oc rollout restart deployment/$(APP_NAME) -n $(NAMESPACE)
 	oc rollout status deployment/$(APP_NAME) -n $(NAMESPACE)
 	@echo "Agent URL: https://$$(oc get route $(APP_NAME) -n $(NAMESPACE) -o jsonpath='{.spec.host}')"
 	@echo "Get token: TOKEN=$$(oc create token $(APP_NAME)-caller -n $(NAMESPACE) --duration=1h)"
