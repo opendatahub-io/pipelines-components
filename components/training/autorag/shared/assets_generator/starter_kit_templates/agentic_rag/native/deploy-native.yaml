@@ -9,8 +9,9 @@ metadata:
       TokenReview-authenticated Responses API plus unauthenticated health
       check. The MaaS and database Secrets named in agent_config.json must
       exist in the namespace before applying, and a cluster administrator
-      must grant the agent ServiceAccount the system:auth-delegator role
-      (cluster-scoped, kept out of this template on purpose).
+      must grant the shared agent ServiceAccount (autorag-agent) the
+      system:auth-delegator role once per namespace (cluster-scoped, kept
+      out of this template on purpose).
 parameters:
   - name: NS
     required: true
@@ -28,7 +29,7 @@ objects:
   - apiVersion: v1
     kind: ServiceAccount
     metadata:
-      name: ${APP_NAME}
+      name: autorag-agent
   - apiVersion: v1
     kind: ServiceAccount
     metadata:
@@ -36,7 +37,7 @@ objects:
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata:
-      name: ${APP_NAME}-secret-reader
+      name: autorag-agent-secret-reader
       namespace: ${NS}
     rules:
       - apiGroups: [""]
@@ -45,22 +46,22 @@ objects:
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata:
-      name: ${APP_NAME}-secret-reader
+      name: autorag-agent-secret-reader
       namespace: ${NS}
     subjects:
       - kind: ServiceAccount
-        name: ${APP_NAME}
+        name: autorag-agent
         namespace: ${NS}
     roleRef:
       apiGroup: rbac.authorization.k8s.io
       kind: Role
-      name: ${APP_NAME}-secret-reader
+      name: autorag-agent-secret-reader
   - apiVersion: v1
     kind: Secret
     metadata:
       name: ${APP_NAME}-reviewer-token
       annotations:
-        kubernetes.io/service-account.name: ${APP_NAME}
+        kubernetes.io/service-account.name: autorag-agent
     type: kubernetes.io/service-account-token
   - apiVersion: apps/v1
     kind: Deployment
@@ -76,7 +77,7 @@ objects:
           labels:
             app: ${APP_NAME}
         spec:
-          serviceAccountName: ${APP_NAME}
+          serviceAccountName: autorag-agent
           securityContext:
             runAsNonRoot: true
           containers:

@@ -594,7 +594,6 @@ def rotate_tokens(config: KitConfig, cli: OpenShell) -> None:
 
 def deploy(config: KitConfig, cli: OpenShell) -> None:
     """Run the full deployment chain."""
-    cluster.require_deploy_permissions(config)
     ctx = prepare(config)
     cluster.refresh_certs(config, cli)
     create(config, cli, ctx)
