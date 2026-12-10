@@ -8,6 +8,7 @@ AUTORAG_INDEXING_EXECUTOR_RESOURCES = {
     "validate-indexing-models": ExecutorResources("0.5", "512Mi", "1", "1Gi"),
     "documents-discovery": WORKLOAD_RESOURCES,
     "text-extraction": WORKLOAD_RESOURCES,
+    "text-extraction-2": WORKLOAD_RESOURCES,
     "documents-indexing": WORKLOAD_RESOURCES,
     "documents-indexing-2": WORKLOAD_RESOURCES,
     "documents-indexing-3": WORKLOAD_RESOURCES,
