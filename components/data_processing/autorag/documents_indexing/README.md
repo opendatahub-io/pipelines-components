@@ -87,14 +87,14 @@ def example_pipeline(
     - Name: Pipelines, Version: >=2.15.2
   - External Services:
     - Name: RHOAI Connections API, Version: >=1.0.0
-    - Name: ai4rag, Version: ~=0.27.0
+    - Name: ai4rag, Version: ~=0.28.0
     - Name: MaaS, Version: >=1.0.0
     - Name: Milvus, Version: >=2.0.0
     - Name: PGVector, Version: >=0.5.0
 - **Tags**:
   - data-indexing
   - autorag
-- **Last Verified**: 2026-11-30 00:00:00+00:00
+- **Last Verified**: 2026-12-11 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:
