@@ -24,6 +24,8 @@ WAIT_MAX_ATTEMPTS = 30
 WAIT_POLL_INTERVAL_SECONDS = 5
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _POLICY_FILE = ".openshell-policy.yaml"
+AGENT_FRAMEWORK = "langchain"
+AGENT_FRAMEWORK_ANNOTATION = "opendatahub.io/agent-framework"
 _MODEL_ROLES = ("embedding", "generation")
 _DIRECT_FIELDS = ("OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY")
 _MAAS_FIELDS = ("MAAS_BASE_URL", "MAAS_API_KEY")
@@ -233,6 +235,30 @@ def _sleep(seconds: float) -> None:
 
 def _sandbox_resource(config: KitConfig) -> str:
     return f"{config.workspace}--{config.sandbox_name}"
+
+
+def annotate_framework(config: KitConfig) -> None:
+    """Tag the Sandbox so Agent Ops reports the agent framework."""
+    resource = _sandbox_resource(config)
+    result = cluster.oc(
+        "annotate",
+        "sandbox",
+        resource,
+        "-n",
+        config.openshell_namespace,
+        f"{AGENT_FRAMEWORK_ANNOTATION}={AGENT_FRAMEWORK}",
+        "--overwrite",
+        check=False,
+        capture=True,
+    )
+    if result.returncode != 0:
+        reason = (result.stderr or result.stdout or "").strip()
+        log.warn(
+            f"cannot annotate sandbox {resource} with {AGENT_FRAMEWORK_ANNOTATION}"
+            f"{f': {reason}' if reason else '.'}"
+        )
+        return
+    log.detail(f"Sandbox annotated with {AGENT_FRAMEWORK_ANNOTATION}={AGENT_FRAMEWORK}.")
 
 
 def _wait_gone(config: KitConfig, _cli: OpenShell) -> None:
@@ -572,6 +598,7 @@ def deploy(config: KitConfig, cli: OpenShell) -> None:
     cluster.refresh_certs(config, cli)
     create(config, cli, ctx)
     wait(config, cli, ctx)
+    annotate_framework(config)
     egress(config, cli, ctx)
     start(config, cli, ctx)
     expose(config, cli, ctx)

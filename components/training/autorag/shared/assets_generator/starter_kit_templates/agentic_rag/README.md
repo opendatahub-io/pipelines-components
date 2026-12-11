@@ -12,7 +12,59 @@ The application exposes `POST /v1/responses` and `GET /health`. The agent can
 call `rewrite_query` to refine a search, call `retriever` to fetch documents,
 and answer using the evidence found.
 
-## OpenShell deployment
+## Deploy on OpenShift (default)
+
+`make build-native` builds the kit image on the cluster; `make deploy-native`
+runs it as a Deployment, Service, and Route (no OpenShell gateway, no local
+container tooling).
+
+### Requirements
+
+- `oc` logged in with edit permissions in the target namespace.
+- The Secrets named in `agent_config.json` in that namespace, with the
+  serving key names (`MAAS_BASE_URL`/`MAAS_API_KEY`,
+  `MILVUS_*`/`PGVECTOR_*`/`NEO4J_*`).
+
+### Build, deploy, and verify
+
+The application name and namespace resolve like the OpenShell path (see
+[Deployment inputs](#deployment-inputs)).
+
+```bash
+make build-native
+make deploy-native
+```
+
+```bash
+TOKEN=$(oc create token <app-name>-caller -n <namespace> --duration=1h)
+ROUTE=$(oc get route <app-name> -n <namespace> -o jsonpath='{.spec.host}')
+
+curl -sf "https://$ROUTE/v1/responses" \
+  -H "X-Api-Key: $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"input": "What is AutoRAG?"}'
+```
+
+If `/v1/responses` returns 401 for a valid token, a cluster administrator
+must grant the shared `autorag-agent` ServiceAccount `system:auth-delegator`
+(once per namespace):
+
+```bash
+oc adm policy add-cluster-role-to-user system:auth-delegator -z autorag-agent -n <namespace>
+```
+
+Pass `IMAGE=<image>` to `make deploy-native` to deploy another image.
+
+### Undeploy
+
+```bash
+make undeploy-native
+```
+
+Undeploying one of several applications removes their shared
+`autorag-agent` ServiceAccount — re-run `make deploy-native` for the rest.
+
+## OpenShell deployment (optional)
 
 ### Prerequisites
 
@@ -59,7 +111,8 @@ the Containerfile `BASE_IMAGE` default.
 
 ### Deployment inputs
 
-Deployment settings live under `deployment:` in `values.yaml`.
+Deployment settings live under `deployment:` in `values.yaml`; name and
+namespace apply to both paths, the rest only to `make deploy-openshell`.
 
 | Input | values.yaml key | Environment | Default |
 | --- | --- | --- | --- |
@@ -106,6 +159,8 @@ downstream RHOAI CLI; an upstream 0.0.99 gateway needs migration by its administ
 
 `make deploy-openshell` creates and configures the sandbox, starts the agent,
 and exposes it through an OpenShift route.
+It also annotates the Sandbox with `opendatahub.io/agent-framework=langchain`
+so Agent Ops reports the agent framework.
 It checks gateway connectivity before replacing an existing sandbox. The generated
 agent startup enables a local CONNECT proxy for Milvus gRPC and native database
 connections under OpenShell's egress policies.

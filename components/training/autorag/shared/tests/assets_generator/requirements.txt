@@ -4,3 +4,5 @@ pytest-mock
 nbformat
 fastapi
 httpx
+kfp
+kfp-kubernetes

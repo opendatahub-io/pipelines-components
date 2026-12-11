@@ -5,8 +5,9 @@ SHELL := bash
 # normal flow, or `KIT_DRY_RUN=1 make <target>` to print the commands.
 CLI ?= PYTHONPATH=. python3 openshell/cli.py
 
-.PHONY: help env run-app test refresh-certs build-openshell create-sandbox \
-	wait-sandbox setup-egress start-agent expose-agent rotate-tokens deploy-openshell undeploy-openshell
+.PHONY: help env run-app test build-native deploy-native undeploy-native refresh-certs build-openshell \
+	create-sandbox wait-sandbox setup-egress start-agent expose-agent rotate-tokens \
+	deploy-openshell undeploy-openshell
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-22s %s\n", $$1, $$2}'
@@ -30,7 +31,40 @@ run-app: ## Run agent locally with hot-reload
 test: ## Run unit tests
 	uv run --locked --extra dev python -m pytest tests/ $(PYTEST_ARGS)
 
-# ── openShell sandbox targets ────────────────────────────────────────────────
+# ── OpenShift-native deployment (default) ─────────────────────────────────────
+_NATIVE_INPUTS = $(shell $(CLI) config 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["app_name"], d["namespace"])' 2>/dev/null || true)
+APP_NAME ?= $(word 1,$(_NATIVE_INPUTS))
+NAMESPACE ?= $(word 2,$(_NATIVE_INPUTS))
+IMAGE ?= image-registry.openshift-image-registry.svc:5000/$(NAMESPACE)/$(APP_NAME):latest
+CONFIG_NAME ?= $(APP_NAME)-config
+
+build-native: ## Build the kit image on the cluster into the internal registry
+	@test -n "$(NAMESPACE)" || { echo "ERROR: no OpenShift project selected (run 'oc login' or set NAMESPACE=…)"; exit 1; }
+	@test -n "$(APP_NAME)" || { echo "ERROR: APP_NAME is empty (set APP_NAME=…)"; exit 1; }
+	@oc get bc $(APP_NAME) -n $(NAMESPACE) >/dev/null 2>&1 || \
+	  oc new-build --strategy=docker --binary --name=$(APP_NAME) --to=$(APP_NAME):latest -n $(NAMESPACE)
+	oc patch bc $(APP_NAME) -n $(NAMESPACE) \
+	  -p '{"spec":{"strategy":{"dockerStrategy":{"dockerfilePath":"native/Containerfile.native","buildArgs":[]}}}}'
+	oc start-build $(APP_NAME) --from-dir=. -n $(NAMESPACE) --follow
+
+deploy-native: ## Deploy agent as OpenShift Deployment/Service/Route
+	@test -n "$(NAMESPACE)" || { echo "ERROR: no OpenShift project selected (run 'oc login' or set NAMESPACE=…)"; exit 1; }
+	@test -n "$(APP_NAME)" || { echo "ERROR: APP_NAME is empty (set APP_NAME=…)"; exit 1; }
+	oc create configmap $(CONFIG_NAME) --from-file=agent_config.json -n $(NAMESPACE) --dry-run=client -o yaml \
+	  | oc apply -n $(NAMESPACE) -f -
+	oc process -f native/deploy-native.yaml -p NS=$(NAMESPACE) -p APP_NAME=$(APP_NAME) \
+	  -p IMAGE=$(IMAGE) -p CONFIG_NAME=$(CONFIG_NAME) | oc apply -n $(NAMESPACE) -f -
+	oc rollout restart deployment/$(APP_NAME) -n $(NAMESPACE)
+	oc rollout status deployment/$(APP_NAME) -n $(NAMESPACE)
+	@echo "Agent URL: https://$$(oc get route $(APP_NAME) -n $(NAMESPACE) -o jsonpath='{.spec.host}')"
+	@echo "Get token: TOKEN=$$(oc create token $(APP_NAME)-caller -n $(NAMESPACE) --duration=1h)"
+
+undeploy-native: ## Remove the native Deployment, Service, Route, and ConfigMap
+	oc process -f native/deploy-native.yaml -p NS=$(NAMESPACE) -p APP_NAME=$(APP_NAME) -p IMAGE=$(IMAGE) \
+	  -p CONFIG_NAME=$(CONFIG_NAME) | oc delete -n $(NAMESPACE) --ignore-not-found -f -
+	oc delete configmap $(CONFIG_NAME) -n $(NAMESPACE) --ignore-not-found
+
+# ── openShell sandbox targets (optional alternative) ─────────────────────────
 # Every target below maps 1:1 to a `openshell/cli.py` subcommand:
 #   make build-openshell   -> python3 openshell/cli.py build
 # Deployment inputs (app name, namespace, workspace, gateway alias, image,

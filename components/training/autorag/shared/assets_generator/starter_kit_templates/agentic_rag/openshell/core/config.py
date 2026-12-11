@@ -204,9 +204,14 @@ class KitConfig:  # pylint: disable=too-many-instance-attributes
             return default
 
         app_name = _app_name(kit_root, env, values)
-        namespace = value("APP_NAMESPACE", "deployment", "namespace") or (
-            (lookup_namespace or _default_namespace)() or "default"
-        )
+        namespace = value("APP_NAMESPACE", "deployment", "namespace") or (lookup_namespace or _default_namespace)()
+        if not namespace:
+            # Never fall back to the "default" namespace implicitly: without a
+            # selected project builds and deployments would silently target it.
+            raise KitError(
+                "No OpenShift project selected. Run 'oc login' and 'oc project', or set "
+                "deployment.namespace in values.yaml / the APP_NAMESPACE environment variable."
+            )
         sandbox_name = slugify(value("OPENSHELL_SANDBOX_NAME", "deployment", "sandbox_name", app_name)) or app_name
         agent_sa_name = slugify(value("AGENT_SA_NAME", "", "", app_name)) or app_name
         attempts = env.get("SANDBOX_CREATE_ATTEMPTS", "").strip()

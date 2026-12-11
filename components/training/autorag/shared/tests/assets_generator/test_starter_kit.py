@@ -56,6 +56,8 @@ class TestGenerateStarterKit:
                 "starter_kit/agent_config.json",
                 "starter_kit/src/agentic_rag/agent.py",
                 "starter_kit/auth_wrapper.py",
+                "starter_kit/native/Containerfile.native",
+                "starter_kit/native/deploy-native.yaml",
             } <= names
 
     def test_agent_config_has_filled_values(self, tmp_path):

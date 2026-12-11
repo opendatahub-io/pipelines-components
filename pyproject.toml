@@ -163,6 +163,8 @@ packages = [
     "starter_kit_templates/agentic_rag/Makefile",
     "starter_kit_templates/agentic_rag/pyproject.toml",
     "starter_kit_templates/agentic_rag/Containerfile.openshell",
+    "starter_kit_templates/agentic_rag/native/Containerfile.native",
+    "starter_kit_templates/agentic_rag/native/deploy-native.yaml",
     "starter_kit_templates/agentic_rag/README.md",
     "starter_kit_templates/agentic_rag/values.yaml",
 ]
