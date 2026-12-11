@@ -59,6 +59,7 @@ packages = [
     "kfp_components.components",
     "kfp_components.components.data_processing",
     "kfp_components.components.data_processing.automl",
+    "kfp_components.components.data_processing.automl.multimodal_image_data_loader",
     "kfp_components.components.data_processing.automl.shared",
     "kfp_components.components.data_processing.automl.tabular_data_loader",
     "kfp_components.components.data_processing.automl.timeseries_data_loader",
@@ -87,6 +88,7 @@ packages = [
     "kfp_components.components.training",
     "kfp_components.components.training.automl",
     "kfp_components.components.training.automl.autogluon_models_training",
+    "kfp_components.components.training.automl.autogluon_multimodal_models_training",
     "kfp_components.components.training.automl.autogluon_timeseries_models_training",
     "kfp_components.components.training.automl.component_stage_map_publisher",
     "kfp_components.components.training.automl.shared",
@@ -116,6 +118,7 @@ packages = [
     "kfp_components.pipelines.evaluation",
     "kfp_components.pipelines.training",
     "kfp_components.pipelines.training.automl",
+    "kfp_components.pipelines.training.automl.autogluon_multimodal_training_pipeline",
     "kfp_components.pipelines.training.automl.autogluon_tabular_training_pipeline",
     "kfp_components.pipelines.training.automl.autogluon_timeseries_training_pipeline",
     "kfp_components.pipelines.training.autorag",
@@ -144,6 +147,10 @@ packages = [
 
 [tool.setuptools.package-data]
 "*" = ["*.yaml", "*.yml", "*.json"]
+"kfp_components.components.training.automl.autogluon_multimodal_models_training" = [
+    "experiment_notebook.ipynb",
+    "predict_local_image.ipynb",
+]
 "kfp_components.components.training.automl.shared" = [
     "*.html",
     "run_status_templates/pipelines/*.json",

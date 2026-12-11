@@ -105,11 +105,22 @@
       background: var(--surface-hover);
       transition: background 0.08s;
     }
+    tbody tr.rank-1 {
+      background: linear-gradient(90deg, #fff1c7, var(--surface));
+    }
+    tbody tr.rank-1 td:first-child {
+      color: #77540b;
+      font-weight: 700;
+    }
     .caption {
       color: var(--text-muted);
       font-size: 0.96em;
       margin-top: -0.8em;
       margin-bottom: 2em;
+    }
+    .description {
+      color: var(--text-muted);
+      margin: 0;
     }
     a {
       color: var(--accent);
@@ -181,23 +192,122 @@
       flex: 1 1 auto;
       min-width: 0;
     }
+    .has-training-progress {
+      padding: 0;
+    }
+    .has-training-progress .main-content {
+      max-width: 80rem;
+    }
+    .has-training-progress .caption {
+      margin: 0.5rem 0;
+    }
+    .has-training-progress th,
+    .has-training-progress td {
+      padding: 0.7rem;
+    }
+    .has-training-progress details {
+      color: var(--text-muted);
+    }
+    .has-training-progress summary {
+      cursor: pointer;
+    }
+    .has-training-progress dl {
+      margin: 0.5rem 0 0;
+      font-size: 0.85rem;
+    }
+    .has-training-progress dd {
+      margin: 0 0 0.5rem;
+      overflow-wrap: anywhere;
+    }
+    .has-training-progress .training-progress {
+      margin: 0 0 2rem;
+      padding: 1rem 1.25rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text);
+      background: var(--surface);
+    }
+    .training-progress summary {
+      font-size: 1.15rem;
+      font-weight: 600;
+    }
+    .training-progress-views {
+      min-inline-size: 0;
+      margin: 0.9rem 0 0;
+      padding: 0;
+      border: 0;
+    }
+    .training-progress-views legend {
+      margin-bottom: 0.35rem;
+      padding: 0;
+      color: var(--text-muted);
+      font-size: 0.85rem;
+    }
+    .training-progress-views input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+    }
+    .training-progress-views label {
+      display: inline-block;
+      margin: 0 0.25rem 0.35rem 0;
+      padding: 0.4rem 0.7rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.875rem;
+      cursor: pointer;
+    }
+    .training-progress-views input:checked + label {
+      border-color: #255bb5;
+      background: #eaf2ff;
+      color: #183e7a;
+      font-weight: 600;
+    }
+    .training-progress-views input:focus-visible + label {
+      outline: 2px solid #255bb5;
+      outline-offset: 2px;
+    }
+    .training-progress figure {
+      display: none;
+      margin: 0.5rem 0 0;
+    }
+    #training-progress-step:checked ~ .training-progress-step,
+    #training-progress-time:checked ~ .training-progress-time {
+      display: block;
+    }
+    .training-progress figcaption,
+    .training-progress p {
+      margin: 0.5rem 0;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+    .training-progress img {
+      display: block;
+      width: 100%;
+      max-width: 60rem;
+      height: auto;
+      margin-inline: auto;
+    }
   </style>
 </head>
 <body>
-  <div class="container">
+  <div class="container__LAYOUT_CLASS__">
     <div class="main-content">
       <header>
-        <h1>AutoML Model Leaderboard</h1>
+        <h1>__HEADING__</h1>
         <h2>Ranking top __NUM_MODELS__ models by <b>__EVAL_METRIC__</b></h2>
         <div class="caption">
-          <span>Best model: <b>__BEST_MODEL_NAME__</b></span>
+          <span>__WINNER_LABEL__: <b>__BEST_MODEL_NAME__</b>__WINNER_NOTE__</span>
         </div>
+        __DESCRIPTION__
       </header>
       <div class="table-wrapper">
       <div class="table-scroll">
       __TABLE_HTML__
       </div>
       </div>
+      __TRAINING_PROGRESS_HTML__
     </div>
   </div>
   <script>

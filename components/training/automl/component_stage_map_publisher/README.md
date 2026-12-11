@@ -6,7 +6,7 @@
 
 Publish the component-to-stage-to-step map for dashboard consumption.
 
-Reads the static JSON template from the package (``run_status_templates/pipelines/``) and publishes it as a KFP artifact. Dashboards use this map to show expected components, stages, and steps before pipeline execution begins.
+Reads the static JSON template from the package or the compiled component and publishes it as a KFP artifact. Dashboards use this map to show expected components, stages, and steps before pipeline execution begins.
 
 ## Inputs 📥
 

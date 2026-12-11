@@ -19,11 +19,11 @@ Usage:
 
 from __future__ import annotations
 
-import os
-
 
 def resolve_s3_env_credentials() -> dict[str, str | None]:
     """Resolve S3 credential environment variables from ``AWS_*``."""
+    import os
+
     return {
         "access_key": os.environ.get("AWS_ACCESS_KEY_ID"),
         "secret_key": os.environ.get("AWS_SECRET_ACCESS_KEY"),

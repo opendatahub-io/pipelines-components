@@ -60,6 +60,33 @@ class TestPublishComponentStageMap:
         assert document["mlflow"] == {"tracking_enabled": False}
         assert component_stage_map_artifact.metadata["mlflow_tracking_enabled"] == "False"
 
+    def test_embedded_multimodal_map_uses_its_own_config(self, component_stage_map_artifact, monkeypatch):
+        """Publish the compiled map without relying on a copy in the runtime image."""
+        from kfp_components.components.training.automl.shared.run_status import resolve_templates_dir
+
+        pipeline_id = "autogluon-multimodal-training-pipeline"
+        path = resolve_templates_dir() / "pipelines" / f"{pipeline_id}.json"
+        monkeypatch.setitem(publish_component_stage_map.python_func.__globals__, "__KFP_EMBEDDED_ASSET_FILE", str(path))
+        monkeypatch.setenv("KFP_MLFLOW_CONFIG", '{"endpoint": "https://mlflow.example.com"}')
+        publish_component_stage_map.python_func(
+            pipeline_id=pipeline_id, run_id="run-automm", component_stage_map=component_stage_map_artifact
+        )
+
+        artifact_path = Path(component_stage_map_artifact.path) / "component_stage_map.json"
+        document = json.loads(artifact_path.read_text(encoding="utf-8"))
+        assert document["kfp_run_id"] == "run-automm"
+        assert document["mlflow"] == {"tracking_enabled": False}
+        assert {c["id"]: [stage["id"] for stage in c["stages"]] for c in document["components"]} == {
+            "multimodal_image_data_loader": ["validate_manifest", "stage_images", "split_dataset"],
+            "autogluon_multimodal_models_training": [
+                "prepare_training",
+                "train_backbones",
+                "rank_backbones",
+                "evaluate_holdout",
+                "publish_results",
+            ],
+        }
+
     def test_mlflow_block_enabled_from_env(self, component_stage_map_artifact, monkeypatch):
         """Populate the mlflow block from KFP_MLFLOW_CONFIG when tracking is enabled."""
         monkeypatch.setenv(
