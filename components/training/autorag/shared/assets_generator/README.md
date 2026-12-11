@@ -29,7 +29,7 @@ bash pipelines-components/scripts/setup-openshell-gateway.sh --help
 
 ai4rag 0.26.0 removed `ai4rag.assets_generator`. The AutoRAG training image builds
 and installs the relocated generator from the local pipelines-components wheel
-with `--no-deps`. Its hashed requirements provide ai4rag 0.27.0, KFP, and
+with `--no-deps`. Its hashed requirements provide ai4rag 0.28.0, KFP, and
 kfp-kubernetes. The optional generator tests use the same ai4rag version.
 
 Publish and select the matching training runtime image when recompiling managed

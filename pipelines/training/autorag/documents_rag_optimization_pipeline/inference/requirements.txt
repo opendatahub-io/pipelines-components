@@ -1,7 +1,7 @@
 --index-url https://packages.redhat.com/api/pypi/public-rhai/cpu-torch2.15-el9.8-test/simple
 
-ai4rag==0.27.0 \
-    --hash=sha256:9bbe0cedc31ac0e41b451e7fc5da32d3989749a51350984be2fb7628526b613c
+ai4rag==0.28.0 \
+    --hash=sha256:52c9bb042f49840f1940862e2358169b39f391086443e04c7d2a01f0bfe73d5d
     # via -r requirements.in
 aiohappyeyeballs==2.7.1 \
     --hash=sha256:3ddd31f65358734e85c9e47379e244ac6d618a5921801ccd3b8e4719e10f057e
