@@ -94,6 +94,11 @@ defusedxml==0.7.1 \
 dill==0.4.1 \
     --hash=sha256:e48a4ca534446a480f57a81c33f6e0c75c306877ca7ad3fac463a804e7931757
     # via multiprocess
+distro==1.9.0 \
+    --hash=sha256:9a351c8aff141ee9b7311bf5a7611658a19951dd3c100d85c9d0721c6d04f287
+    # via
+    #   openai
+    #   -r pipelines/training/autorag/documents_rag_optimization_pipeline/requirements-gpu-text-extraction.in
 doclang==0.10.1 \
     --hash=sha256:9862527973a1b4f2e4ec3d8e543780d4c745b68a8ffd48c72cdf5209c05b77cf
     # via docling-core
@@ -197,6 +202,11 @@ huggingface-hub==1.33.0 \
     #   tokenizers
     #   transformers
     #   whisper-s2t-reborn
+httpx-sse==0.4.3 \
+    --hash=sha256:9f188bc7ab01706e25154a86fb5330206c0588b176b7257ee935825c2053c985
+    # via
+    #   openai
+    #   -r pipelines/training/autorag/documents_rag_optimization_pipeline/requirements-gpu-text-extraction.in
 idna==3.21 \
     --hash=sha256:568ed21390934e6b282be38a2d5acf24a4760549e853145988718bfc8340bad3
     # via
@@ -211,6 +221,14 @@ jmespath==1.1.0 \
     # via
     #   boto3
     #   botocore
+jiter==0.14.0 \
+    --hash=sha256:136c3a0b652afb3c3c05b09298b4863cdc2bf309b3ac3dd0d02a498a56505f70 \
+    --hash=sha256:3d7855587479d97876d5965a34cb24165020e259ed7eb962607c00c023904b3f \
+    --hash=sha256:abc774a0e38393b0c44f95ff79ce5418976069861c637f3439e926ddfa4af23a \
+    --hash=sha256:d4cdeca505c17cd0ed41cbe4e06ba1877274ae1329a26ea9ae2d21f2955a0d6b
+    # via
+    #   openai
+    #   -r pipelines/training/autorag/documents_rag_optimization_pipeline/requirements-gpu-text-extraction.in
 jsonref==1.1.0 \
     --hash=sha256:390e1aac7c06b93b3e5455e616b8981998ed054fd61c22befb77bbe0be68acca
     # via docling-core
@@ -337,6 +355,11 @@ olefile==0.47 \
 omegaconf==2.4.0 \
     --hash=sha256:24da735da87d714393ac1577fb3111bb5da201f8c884cf14523cdbdeeb8fbf0b
     # via rapidocr
+openai==2.53.0 \
+    --hash=sha256:4c63adac6ff3bfc05ba1e9bbcc055e2228956e50d434e7256366178bdbe20646
+    # via
+    #   ai4rag
+    #   -r pipelines/training/autorag/documents_rag_optimization_pipeline/requirements-gpu-text-extraction.in
 openai-whisper==20250625 \
     --hash=sha256:de652f89254a08f699aa655a39bf1369cf5e31ea139aa0c66d2a10c6db0b087f
     # via docling-slim
@@ -588,6 +611,9 @@ six==1.17.0 \
     #   kfp-server-api
     #   python-dateutil
     #   rapidocr
+sniffio==1.3.1 \
+    --hash=sha256:b2b93ba0c241aad38c90f0c355043c65aa849fc6ab1c6771cf29bd976bbb7de8
+    # via openai
 soupsieve==4.1.4 \
     --hash=sha256:7bf9748c7d8c1ab3547cad503ecb947c2462ef4d9243493a7062606de6913972
     # via beautifulsoup4
