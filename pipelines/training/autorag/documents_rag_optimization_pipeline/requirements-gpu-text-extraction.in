@@ -1,0 +1,10 @@
+--index-url https://packages.redhat.com/api/pypi/public-rhai/cpu-torch2.15-el9.8-test/simple
+
+# Direct runtime closure for GPU text extraction. ai4rag is installed separately
+# with --no-deps because its base metadata includes optimization dependencies.
+boto3>=1.28; sys_platform == "linux" and python_full_version == "3.12.*"
+docling-slim[format-audio,format-opendocument,standard]~=2.145.0; sys_platform == "linux" and python_full_version == "3.12.*"
+huggingface-hub<2,>=0.30; sys_platform == "linux" and python_full_version == "3.12.*"
+rapidocr~=3.9.2; sys_platform == "linux" and python_full_version == "3.12.*"
+kfp==2.18.2; sys_platform == "linux" and python_full_version == "3.12.*"
+kfp-kubernetes==2.18.2; sys_platform == "linux" and python_full_version == "3.12.*"
