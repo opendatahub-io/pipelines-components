@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 from kfp import compiler
-from kfp_components.utils.consts import AUTORAG_GPU_IMAGE, AUTORAG_IMAGE, AUTORAG_INFERENCE_IMAGE
+from kfp_components.utils.consts import AUTORAG_CUDA_IMAGE, AUTORAG_IMAGE, AUTORAG_INFERENCE_IMAGE
 from kfp_components.utils.pipeline_dag_tasks import (
     assert_compiled_pipeline_root_dag_task_ids,
     load_pipeline_spec_document,
@@ -170,7 +170,7 @@ class TestDocumentsRagOptimizationPipelineUnit:
         assert gpu["resourceType"] == "nvidia.com/gpu"
         assert gpu["resourceCount"] == "1"
         assert "accelerator" not in cpu
-        assert executors["exec-text-extraction"]["container"]["image"] == AUTORAG_GPU_IMAGE
+        assert executors["exec-text-extraction"]["container"]["image"] == AUTORAG_CUDA_IMAGE
         assert executors["exec-text-extraction-2"]["container"]["image"] == AUTORAG_IMAGE
         assert platform_executors["exec-text-extraction"]["nodeAffinity"] == [
             {"matchExpressions": [{"key": "kubernetes.io/arch", "operator": "In", "values": ["amd64", "arm64"]}]}

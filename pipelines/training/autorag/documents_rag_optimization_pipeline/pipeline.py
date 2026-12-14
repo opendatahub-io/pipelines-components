@@ -26,7 +26,7 @@ from kfp_components.components.training.autorag.shared.model_tasks import (
     MAAS_SECRET_KEYS,
     mount_direct_model,
 )
-from kfp_components.utils.consts import AUTORAG_GPU_IMAGE, AUTORAG_IMAGE, AUTORAG_INFERENCE_IMAGE
+from kfp_components.utils.consts import AUTORAG_CUDA_IMAGE, AUTORAG_IMAGE, AUTORAG_INFERENCE_IMAGE
 
 MAX_CPUS = "32"
 MAX_MEMORY = "64Gi"
@@ -263,12 +263,12 @@ def documents_rag_optimization_pipeline(
             ocr_lang=ocr_lang,
         )
         gpu_extraction_task.set_caching_options(False)
-        gpu_extraction_task.set_cpu_request("4").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
+        gpu_extraction_task.set_cpu_request("2").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
             MAX_MEMORY
         )
         use_secret_as_env(gpu_extraction_task, input_data_secret_name, S3_SECRET_ENV_KEYS, optional=True)
         gpu_extraction_task.set_accelerator_type(GPU_RESOURCE).set_accelerator_limit(1)
-        gpu_extraction_task.set_container_image(AUTORAG_GPU_IMAGE)
+        gpu_extraction_task.set_container_image(AUTORAG_CUDA_IMAGE)
         kubernetes.add_node_affinity(gpu_extraction_task, match_expressions=CUDA_ARCH_AFFINITY)
 
     with dsl.Else(name="cpu-extraction"):
