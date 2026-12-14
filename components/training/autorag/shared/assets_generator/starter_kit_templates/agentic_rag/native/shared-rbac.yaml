@@ -1,0 +1,45 @@
+---
+apiVersion: template.openshift.io/v1
+kind: Template
+metadata:
+  name: autorag-agent-shared-rbac
+  annotations:
+    description: >
+      Namespace-scoped RBAC shared by every AutoRAG inference agent deployed
+      with native/deploy-native.yaml: the autorag-agent ServiceAccount and the
+      Role/RoleBinding that let it read the MaaS and database Secrets. Managed
+      separately from per-application resources so undeploying one application
+      cannot break the others. A cluster administrator must additionally grant
+      this ServiceAccount system:auth-delegator once per namespace.
+parameters:
+  - name: NS
+    required: true
+    description: Target namespace (must match the -n passed to oc apply)
+objects:
+  - apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: autorag-agent
+      namespace: ${NS}
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: autorag-agent-secret-reader
+      namespace: ${NS}
+    rules:
+      - apiGroups: [""]
+        resources: ["secrets"]
+        verbs: ["get"]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: autorag-agent-secret-reader
+      namespace: ${NS}
+    subjects:
+      - kind: ServiceAccount
+        name: autorag-agent
+        namespace: ${NS}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: autorag-agent-secret-reader

@@ -27,6 +27,9 @@ _CA_FILE = _SA_DIR / "ca.crt"
 
 MAAS_KEYS = ("MAAS_BASE_URL", "MAAS_API_KEY")
 
+# Secret keys for direct model endpoints, shared by both roles' Secrets.
+DIRECT_MODEL_KEYS = ("OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY")
+
 PROVIDER_KEYS = {
     "milvus": ("MILVUS_URI", "MILVUS_TOKEN", "MILVUS_CA_CERT"),
     "pgvector": (
@@ -81,15 +84,17 @@ def _get_secret(name: str) -> dict[str, str]:
 def load_credentials(config: AgentConfig) -> None:
     """Fill missing credential env vars from the Secrets named in the config.
 
-    Parameters
-    ----------
-    config : AgentConfig
-        Loaded agent configuration; its ``secrets`` section names the MaaS and
-        vector database Secrets, and ``provider_type`` selects the database
-        keys to resolve.
+    MaaS mode reads the Secret named by ``maas_secret_name``; direct mode reads
+    each role's Secret (named by the binding's ``secret_name``) and maps its
+    ``OPENAI_*`` keys to role-prefixed variables, matching
+    ``direct_models.create_direct_client``. ``db_secret_name`` supplies the
+    vector database credentials.
     """
     provider_keys = PROVIDER_KEYS.get((config.provider_type or "").lower(), ())
-    model_keys = MAAS_KEYS if config.model_mode == "maas" else ()
+    if config.model_mode == "direct":
+        model_keys = tuple(f"{role}_{key}" for role in ("EMBEDDING", "GENERATION") for key in DIRECT_MODEL_KEYS)
+    else:
+        model_keys = MAAS_KEYS
     missing = [key for key in (*model_keys, *provider_keys) if not os.environ.get(key)]
     if not missing:
         return
@@ -100,18 +105,31 @@ def load_credentials(config: AgentConfig) -> None:
         )
         return
 
-    for secret_name in dict.fromkeys((config.maas_secret_name, config.db_secret_name)):
-        if not secret_name or not missing:
-            continue
+    if config.model_mode == "direct":
+        targets = [
+            (str(binding.get("secret_name") or ""), {f"{role.upper()}_{k}": k for k in DIRECT_MODEL_KEYS})
+            for role, binding in (("embedding", config.embedding_binding), ("generation", config.generation_binding))
+            if str(binding.get("secret_name") or "")
+        ]
+    else:
+        targets = [(config.maas_secret_name, {key: key for key in MAAS_KEYS})] if config.maas_secret_name else []
+    if config.db_secret_name:
+        targets.append((config.db_secret_name, {key: key for key in provider_keys}))
+
+    for secret_name, keymap in targets:
+        if not missing:
+            break
         try:
             values = _get_secret(secret_name)
         except (HTTPError, URLError, OSError, ssl.SSLError) as error:
             logger.warning("Could not read secret %s: %s", secret_name, error)
             continue
-        for key in list(missing):
-            if key in values:
-                os.environ[key] = values[key]
-                missing.remove(key)
-                logger.info("Loaded %s from secret %s", key, secret_name)
-    if missing:
+        for env_key in list(missing):
+            secret_key = keymap.get(env_key)
+            if secret_key is not None and secret_key in values:
+                os.environ[env_key] = values[secret_key]
+                missing.remove(env_key)
+                logger.info("Loaded %s from secret %s", env_key, secret_name)
+    remaining = [key for key in missing if not key.endswith("_OPENAI_API_KEY")]  # API keys are optional
+    if remaining:
         logger.warning("Credential values not found for: %s", ", ".join(missing))

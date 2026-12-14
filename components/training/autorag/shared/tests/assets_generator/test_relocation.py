@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import warnings
 import zipfile
 from pathlib import Path
@@ -69,9 +70,10 @@ def digest(content):
 
     text = content.decode().replace(__version__, "<AI4RAG_VERSION>")
     text = text.replace("pipelines-components/scripts/setup-openshell-gateway.sh", "scripts/setup-openshell-gateway.sh")
-    text = text.replace(
-        " Use\n  [scripts/setup-openshell-gateway.sh](https://github.com/kubeflow/pipelines-components/blob/main/scripts/setup-openshell-gateway.sh).",
+    text = re.sub(
+        r" Use\n\s*\[scripts/setup-openshell-gateway\.sh\]\(https://github\.com/[^)]+\)\.",
         "",
+        text,
     )
     return hashlib.sha256(text.encode()).hexdigest()
 
