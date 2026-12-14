@@ -263,7 +263,7 @@ def documents_rag_optimization_pipeline(
             ocr_lang=ocr_lang,
         )
         gpu_extraction_task.set_caching_options(False)
-        gpu_extraction_task.set_cpu_request("2").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
+        gpu_extraction_task.set_cpu_request("4").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
             MAX_MEMORY
         )
         use_secret_as_env(gpu_extraction_task, input_data_secret_name, S3_SECRET_ENV_KEYS, optional=True)
