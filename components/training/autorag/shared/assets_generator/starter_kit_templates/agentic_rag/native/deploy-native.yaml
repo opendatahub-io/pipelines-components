@@ -8,8 +8,10 @@ metadata:
       AutoRAG inference agent serving this starter kit's pattern;
       TokenReview-authenticated Responses API plus unauthenticated health
       check. The MaaS and database Secrets named in agent_config.json must
-      exist in the namespace before applying, and a cluster administrator
-      must grant the shared agent ServiceAccount (autorag-agent) the
+      exist in the namespace before applying. The shared autorag-agent
+      ServiceAccount and its Secret-reading Role/RoleBinding live in
+      native/shared-rbac.yaml so undeploying one application cannot remove
+      them; a cluster administrator must grant that ServiceAccount the
       system:auth-delegator role once per namespace (cluster-scoped, kept
       out of this template on purpose).
 parameters:
@@ -29,33 +31,7 @@ objects:
   - apiVersion: v1
     kind: ServiceAccount
     metadata:
-      name: autorag-agent
-  - apiVersion: v1
-    kind: ServiceAccount
-    metadata:
       name: ${APP_NAME}-caller
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: Role
-    metadata:
-      name: autorag-agent-secret-reader
-      namespace: ${NS}
-    rules:
-      - apiGroups: [""]
-        resources: ["secrets"]
-        verbs: ["get"]
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata:
-      name: autorag-agent-secret-reader
-      namespace: ${NS}
-    subjects:
-      - kind: ServiceAccount
-        name: autorag-agent
-        namespace: ${NS}
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: Role
-      name: autorag-agent-secret-reader
   - apiVersion: v1
     kind: Secret
     metadata:

@@ -20,7 +20,9 @@ container tooling).
 
 ### Requirements
 
-- `oc` logged in with edit permissions in the target namespace.
+- `oc` logged in with permissions to create Roles and RoleBindings in the
+  target namespace (the standard `edit` role cannot manage RBAC; `admin`
+  is sufficient).
 - The Secrets named in `agent_config.json` in that namespace, with the
   serving key names (`MAAS_BASE_URL`/`MAAS_API_KEY`,
   `MILVUS_*`/`PGVECTOR_*`/`NEO4J_*`).
@@ -61,8 +63,14 @@ Pass `IMAGE=<image>` to `make deploy-native` to deploy another image.
 make undeploy-native
 ```
 
-Undeploying one of several applications removes their shared
-`autorag-agent` ServiceAccount — re-run `make deploy-native` for the rest.
+Undeploying removes only this application's resources. The shared
+`autorag-agent` ServiceAccount, Role, and RoleBinding stay in the namespace so
+other applications keep working; remove them manually once the last
+application is gone:
+
+```bash
+oc process -f native/shared-rbac.yaml -p NS=<namespace> | oc delete -n <namespace> -f -
+```
 
 ## OpenShell deployment (optional)
 
