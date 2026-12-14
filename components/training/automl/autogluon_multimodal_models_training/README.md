@@ -38,7 +38,7 @@ Train curated AutoMM backbones sequentially, rank on selection, and report holdo
   - training
   - automl
   - multimodal
-- **Last Verified**: 2026-12-02 00:00:00+00:00
+- **Last Verified**: 2026-12-10 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:
@@ -54,11 +54,13 @@ Train curated AutoMM backbones sequentially, rank on selection, and report holdo
 
 ## Use in a pipeline
 
-The trainer uses the published PyTorch 2.10.0 CUDA 12.8 runtime and installs
-AutoMM 1.6.3 at startup. Pass the split manifest returned by the image loader and use
-the same run-scoped workspace. Training compares MobileNetV3 Small, EfficientNet-B0,
-and Swin-Tiny sequentially with a 600-second fit budget per candidate. The component
-freezes the ranking on the selection split and reports holdout scores separately.
+The prebuilt trainer image includes AutoMM 1.6.3 and the pretrained weights for
+MobileNetV3 Small, EfficientNet-B0, and Swin-Tiny. Set `AUTOMM_CHECKPOINT_DIR` to
+the directory containing the packaged checkpoints to train from local weights.
+Pass the split manifest returned by the image loader and use the same run-scoped
+workspace. Training compares the three backbones sequentially with a 600-second
+fit budget per candidate. The component freezes the ranking on the selection
+split and reports holdout scores separately.
 Classification reports accuracy, balanced accuracy, and macro F1. Regression
 reports RMSE and MAE, with smaller errors ranking first.
 

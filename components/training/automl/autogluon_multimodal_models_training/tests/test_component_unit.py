@@ -19,14 +19,33 @@ CHECKPOINT_LICENSES = {
 }
 
 
-@pytest.mark.parametrize(("fail_mobilenet", "fail_holdout"), [(False, ""), (True, ""), (False, "all"), (False, "top")])
+@pytest.mark.parametrize(
+    ("fail_mobilenet", "fail_holdout", "checkpoint_mode"),
+    [
+        (False, "", ""),
+        (True, "", ""),
+        (False, "all", ""),
+        (False, "top", ""),
+        (False, "", "image"),
+        (False, "", "missing"),
+    ],
+)
 def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
-    tmp_path, monkeypatch, fail_mobilenet, fail_holdout
+    tmp_path, monkeypatch, fail_mobilenet, fail_holdout, checkpoint_mode
 ):
     """Rank on selection before scoring holdout, while retaining successful predictors."""
     pd = pytest.importorskip("pandas")
     pytest.importorskip("sklearn.metrics")
     calls = []
+    checkpoint_root = tmp_path / "checkpoints"
+    if checkpoint_mode:
+        monkeypatch.setenv("AUTOMM_CHECKPOINT_DIR", str(checkpoint_root))
+    if checkpoint_mode == "image":
+        for checkpoint in CHECKPOINT_LICENSES:
+            directory = checkpoint_root / checkpoint
+            directory.mkdir(parents=True)
+            for filename in ("config.json", "pytorch_model.bin"):
+                (directory / filename).touch()
 
     class Predictor:
         class_labels = ["bag", "shoe"]
@@ -43,8 +62,10 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
             assert hyperparameters["env.accelerator"] == "cpu"
             assert hyperparameters["env.num_gpus"] == 0
             assert standalone is True
-            checkpoint = hyperparameters["model.timm_image.checkpoint_name"]
+            self.checkpoint = hyperparameters["model.timm_image.checkpoint_name"]
+            checkpoint = Path(self.checkpoint).name
             assert checkpoint in CHECKPOINT_LICENSES
+            assert self.checkpoint == (str(checkpoint_root / checkpoint) if checkpoint_mode == "image" else checkpoint)
             self.backbone = checkpoint.partition(".")[0]
             calls.append(("fit", self.backbone))
             if fail_mobilenet and self.backbone.startswith("mobile"):
@@ -54,6 +75,10 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
             assert standalone is True
             Path(path).mkdir()
             (Path(path) / "mock").write_text(self.backbone)
+            (Path(path) / "config.yaml").write_text(
+                json.dumps({"model": {"timm_image": {"checkpoint_name": self.checkpoint}}}),
+                encoding="utf-8",
+            )
 
         @classmethod
         def load(cls, path, *, verbosity):
@@ -110,6 +135,11 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     experiment = dsl.Artifact(uri=str(tmp_path / "experiment-notebook"))
     run_training = autogluon_multimodal_models_training.python_func
     arguments = (str(split_path), model, leaderboard, component_status, experiment)
+    if checkpoint_mode == "missing":
+        with pytest.raises(FileNotFoundError, match="Missing AutoMM image checkpoint file"):
+            run_training(*arguments, use_gpu=False)
+        assert not calls
+        return
     if fail_holdout == "all":
         with pytest.raises(RuntimeError, match="No AutoMM backbone completed holdout evaluation"):
             run_training(*arguments, use_gpu=False)
@@ -200,8 +230,14 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     for row in completed_rows:
         expected_license = CHECKPOINT_LICENSES[row["checkpoint"]]
         assert row["checkpoint_license"] == expected_license
-        row_metadata = json.loads((Path(model.path) / row["model"] / "model.json").read_text())
+        model_dir = Path(model.path) / row["model"]
+        row_metadata = json.loads((model_dir / "model.json").read_text())
         assert row_metadata["checkpoint"]["license"] == expected_license
+        if checkpoint_mode == "image":
+            import yaml
+
+            config = yaml.safe_load((model_dir / "predictor/config.yaml").read_text())
+            assert config["model"]["timm_image"]["checkpoint_name"] == row["checkpoint"]
     first, second = rows[:2]
     assert first["model"] == winner
     assert first["rank"] == 1

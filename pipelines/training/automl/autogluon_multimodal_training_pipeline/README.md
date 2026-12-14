@@ -40,7 +40,7 @@ Train AutoMM image classifiers or regressors and publish standalone predictors.
   - training
   - automl
   - multimodal
-- **Last Verified**: 2026-12-02 00:00:00+00:00
+- **Last Verified**: 2026-12-10 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:
@@ -107,24 +107,30 @@ training manifest. The external test set replaces only the holdout set.
 
 ### Compile and run
 
-From the repository root with the project installed, compile the prototype:
+Build the [trainer image](../../../../components/training/automl/autogluon_multimodal_models_training/Containerfile)
+from the repository root and publish it to a registry the cluster can access.
+Choose an image name in that registry and set `AUTOMM_IMAGE` to it.
 
 ```sh
-python pipelines/training/automl/autogluon_multimodal_training_pipeline/pipeline.py
+docker build --platform linux/amd64 \
+  -f components/training/automl/autogluon_multimodal_models_training/Containerfile \
+  -t "$AUTOMM_IMAGE" .
+docker push "$AUTOMM_IMAGE"
+python pipelines/training/automl/autogluon_multimodal_training_pipeline/pipeline.py --image "$AUTOMM_IMAGE"
 ```
 
-The stage-map publisher and loader use Red Hat UBI 9 with Python 3.12. The trainer uses the published Linux x86-64
-PyTorch 2.10.0 image with CUDA 12.8 and installs AutoMM 1.6.3 and TIMM 1.0.3
-at startup. The pods need access to the package index or a cluster-configured
-mirror. The trainer also needs access to the listed pretrained weights or
-a cache. Training requests one NVIDIA GPU by default. Compile with `--cpu`
-to run a small development test without requesting a GPU.
+The image build downloads the [pinned Hugging Face files](../../../../components/training/automl/autogluon_multimodal_models_training/checkpoints.json),
+verifies their SHA-256 digests, and packages each backbone as `config.json` and
+`pytorch_model.bin` under `/opt/automm/checkpoints`. That directory also contains
+`manifest.json` with the source revisions and file digests. With `--image`, all
+tasks use the prebuilt image and the trainer loads the packaged weights with
+`HF_HUB_OFFLINE=1`. Training requests one NVIDIA GPU by default. Compile with
+`--cpu` to run a small development test without requesting a GPU.
 
-Use `--trainer-image` to point to a cluster-accessible mirror of the PyTorch
-base. To use the original prebuilt path, build and publish the trainer's
-[Containerfile](../../../../components/training/automl/autogluon_multimodal_models_training/Containerfile)
-from the repository root and compile with `--image <image>`. All tasks then
-use that image with dependencies already installed.
+Compiling without `--image` uses the connected prototype. Its trainer installs
+dependencies at startup and resolves the model names through TIMM. Use
+`--trainer-image` to point that prototype to a cluster-accessible mirror of
+its PyTorch base.
 
 Upload `autogluon-multimodal-training-pipeline.yaml` and supply the Secret name,
 bucket, manifest key, and the column names. For the example manifest, set

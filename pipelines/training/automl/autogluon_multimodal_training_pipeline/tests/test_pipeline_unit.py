@@ -80,7 +80,10 @@ assert callable(component_status.ComponentStatusTracker)
     if image_mode == "prebuilt":
         assert loader["image"] == trainer["image"] == publisher["image"] == image
         assert all("pip install" not in container["command"][2] for container in (loader, trainer, publisher))
-        assert not any(env["name"].startswith("PIP_") for env in trainer.get("env", []))
+        assert {env["name"]: env["value"] for env in trainer["env"]} == {
+            "AUTOMM_CHECKPOINT_DIR": "/opt/automm/checkpoints",
+            "HF_HUB_OFFLINE": "1",
+        }
     else:
         assert loader["image"] == "registry.access.redhat.com/ubi9/python-312:latest"
         assert publisher["image"] == loader["image"]

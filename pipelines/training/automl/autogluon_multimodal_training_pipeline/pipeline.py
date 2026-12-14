@@ -11,6 +11,7 @@ from kfp_components.components.training.automl.autogluon_multimodal_models_train
     autogluon_multimodal_models_training,
 )
 from kfp_components.components.training.automl.autogluon_multimodal_models_training.component import (
+    PREBUILT_CHECKPOINT_DIR,
     create_prebuilt_multimodal_training_component,
 )
 from kfp_components.components.training.automl.component_stage_map_publisher import publish_component_stage_map
@@ -153,6 +154,9 @@ def create_autogluon_multimodal_training_pipeline(
             # The PyTorch image marks Python as externally managed, even for user installs.
             trainer.set_env_variable("PIP_USER", "1")
             trainer.set_env_variable("PIP_BREAK_SYSTEM_PACKAGES", "1")
+        else:
+            trainer.set_env_variable("AUTOMM_CHECKPOINT_DIR", PREBUILT_CHECKPOINT_DIR)
+            trainer.set_env_variable("HF_HUB_OFFLINE", "1")
         if trainer_image is not None:
             trainer.set_container_image(trainer_image)
         trainer.set_cpu_request("2").set_memory_request("4Gi").set_memory_limit("8Gi")

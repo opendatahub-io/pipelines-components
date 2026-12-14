@@ -9,12 +9,15 @@ from kfp_components.components.training.automl.shared import classification_curv
 from kfp_components.components.training.automl.shared import component_status as status_module
 
 PYTORCH_RUNTIME_IMAGE = "docker.io/pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime"
+PREBUILT_CHECKPOINT_DIR = "/opt/automm/checkpoints"
+CHECKPOINT_MANIFEST = Path(__file__).with_name("checkpoints.json")
 PREDICTOR_NOTEBOOK_TEMPLATE = Path(__file__).with_name("predict_local_image.ipynb")
 EXPERIMENT_NOTEBOOK_TEMPLATE = Path(__file__).with_name("experiment_notebook.ipynb")
 LEADERBOARD_TEMPLATE = "leaderboard_html_template.html"
 
 
 _runtime_assets = TemporaryDirectory(prefix="automm-runtime-")
+copy2(CHECKPOINT_MANIFEST, _runtime_assets.name)
 copy2(PREDICTOR_NOTEBOOK_TEMPLATE, _runtime_assets.name)
 copy2(EXPERIMENT_NOTEBOOK_TEMPLATE, _runtime_assets.name)
 copy2(status_module.__file__, _runtime_assets.name)
@@ -66,6 +69,7 @@ def autogluon_multimodal_models_training(
     """
     import json
     import logging
+    import os
     from importlib.metadata import version
     from math import isfinite, sqrt
     from pathlib import Path
@@ -92,12 +96,6 @@ def autogluon_multimodal_models_training(
     logging.basicConfig()
     logging.getLogger(ComponentStatusTracker.__module__).setLevel(logging.INFO)
     logger = logging.getLogger(__name__)
-    checkpoints = (
-        ("mobilenetv3_small_100.lamb_in1k", "MobileNetV3 Small", "Apache-2.0"),
-        ("efficientnet_b0.ra_in1k", "EfficientNet-B0", "Apache-2.0"),
-        ("swin_tiny_patch4_window7_224.ms_in1k", "Swin-Tiny", "MIT"),
-    )
-    model_labels = {checkpoint.partition(".")[0]: label for checkpoint, label, _ in checkpoints}
     budget = 600
     notebook_relpath = "notebooks/automl_multimodal_predictor_notebook.ipynb"
 
@@ -207,7 +205,7 @@ def autogluon_multimodal_models_training(
             column_types=column_types,
             hyperparameters={
                 "model.names": ["timm_image"],
-                "model.timm_image.checkpoint_name": checkpoint,
+                "model.timm_image.checkpoint_name": checkpoint_paths[checkpoint],
                 "env.accelerator": "auto" if use_gpu else "cpu",
                 "env.num_gpus": int(use_gpu),
                 "env.num_workers": 0,
@@ -216,7 +214,17 @@ def autogluon_multimodal_models_training(
             standalone=True,
         )
         fit_seconds = round(monotonic() - started, 3)
-        predictor.save(str(candidate_dir / "predictor"), standalone=True)
+        predictor_dir = candidate_dir / "predictor"
+        predictor.save(str(predictor_dir), standalone=True)
+        if checkpoint_root:
+            import yaml
+
+            # AutoMM 1.6.3 preserves the training path in config.yaml. At load time,
+            # the TIMM ID reconstructs the architecture with pretrained=False.
+            config_file = predictor_dir / "config.yaml"
+            config = yaml.safe_load(config_file.read_text(encoding="utf-8"))
+            config["model"]["timm_image"]["checkpoint_name"] = checkpoint
+            config_file.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
         try:
             history = read_tuning_history(fit_dir, started_at)
         except Exception as error:
@@ -232,6 +240,19 @@ def autogluon_multimodal_models_training(
         with status.stage("prepare_training"):
             if use_gpu and not torch.cuda.is_available():
                 raise RuntimeError("The prototype requires a CUDA GPU unless compiled for CPU development.")
+            assets_dir = Path(globals().get("__KFP_EMBEDDED_ASSET_DIR", Path(__file__).parent))
+            checkpoints = json.loads((assets_dir / "checkpoints.json").read_text(encoding="utf-8"))
+            model_labels = {checkpoint.partition(".")[0]: info["label"] for checkpoint, info in checkpoints.items()}
+            checkpoint_root = os.environ.get("AUTOMM_CHECKPOINT_DIR")
+            checkpoint_paths = {checkpoint: checkpoint for checkpoint in checkpoints}
+            if checkpoint_root:
+                root = Path(checkpoint_root).resolve()
+                for checkpoint in checkpoints:
+                    local_path = root / checkpoint
+                    for filename in ("config.json", "pytorch_model.bin"):
+                        if not (local_path / filename).is_file():
+                            raise FileNotFoundError(f"Missing AutoMM image checkpoint file: {local_path / filename}")
+                    checkpoint_paths[checkpoint] = str(local_path)
             split_path = Path(split_manifest_path)
             staged = json.loads(split_path.read_text(encoding="utf-8"))
             frames = {split: frame(staged["splits"][split]) for split in ("train", "tuning", "selection", "holdout")}
@@ -261,15 +282,15 @@ def autogluon_multimodal_models_training(
             model_dir = Path(models_artifact.path)
             model_dir.mkdir(parents=True, exist_ok=True)
             root_uri = models_artifact.uri.rstrip("/")
-            assets_dir = Path(globals().get("__KFP_EMBEDDED_ASSET_DIR", Path(__file__).parent))
             notebook_bytes = (assets_dir / "predict_local_image.ipynb").read_bytes()
 
         candidates = []
         failed = []
         tuning_history = {}
         with status.stage("train_backbones"):
-            for checkpoint, _, checkpoint_license in checkpoints:
+            for checkpoint, checkpoint_info in checkpoints.items():
                 backbone = checkpoint.partition(".")[0]
+                checkpoint_license = checkpoint_info["license"]
                 status.record("train_backbones", "running", message={"level": "info", "text": f"Training {backbone}."})
                 try:
                     with TemporaryDirectory(dir=model_dir) as candidate_work:
