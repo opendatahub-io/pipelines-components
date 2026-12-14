@@ -24,22 +24,22 @@ docstring-parser==0.18.0 \
     --hash=sha256:670b98f396abd42e66b2c76f5920ead3a09350476a00cde57ae97b86c84bb220
 durationpy==0.12 \
     --hash=sha256:ad343dbfc36b37bd57938b298bfde2cdf31621a0fed439d247a7c9ec2eba86bb
-google-api-core==2.45.0 \
-    --hash=sha256:3f0febcebb99e0c82215b102c80d56b5316cc9f2beba2f60cd179fa126fe8be1
-google-auth==2.63.3 \
-    --hash=sha256:9e8ad5c77bf1605e6ac2bea7174a7a68b465d2ea25078ebcd2b14aab7fb73c5c
-google-cloud-core==2.8.0 \
-    --hash=sha256:47d5994749fc90788c14ea3eb7563500445cbae61fba122cbf8192c9734c3233
-google-cloud-storage==3.17.3 \
-    --hash=sha256:c035ff5fb4808dab6a0657bd41cd14f75aa4ec3a08209ea45c7af983faa02964
+google-api-core==2.46.1 \
+    --hash=sha256:8c9686dc60a00e23c2953dbd461fb32c702e660e44be0ad3d63dea1bfa53d7e5
+google-auth==2.63.5 \
+    --hash=sha256:6c617d7512739b31d7ce4d0a687996a7de90bd6e36cf54a2c103af5cbaf8255c
+google-cloud-core==2.9.1 \
+    --hash=sha256:58edf6f87f73a53969ed7ab1603adcbe5a47862f59705627509c7fb908151ccc
+google-cloud-storage==3.18.1 \
+    --hash=sha256:6b80fc40fbc8f7d89849a2a1f9f12dfe136f08cc50592a6461318eeec877ebb8
 google-crc32c==1.9.1 \
     --hash=sha256:89493e73fe1bba50a624906a6edfc857bea2d8777f41f3a71d471dda4d9eea7e
 google-resumable-media==2.11.0 \
     --hash=sha256:ed03a2f8dcf7cb3c1abcfa73366d37532b1eaa49abd526af23d6f9431e0da577
 googleapis-common-protos==1.76.0 \
     --hash=sha256:6486c1374148ca704e166f4e25044c2d6af4bcf50914f361bbe154db613d8615
-idna==3.21 \
-    --hash=sha256:a08890b3977c181569623f5536d3a24bb43331add651a24dce6777b75ed8d14a
+idna==3.22 \
+    --hash=sha256:13144c6970edda6e37817f6a082e09d356d061d4f1c8170ffce794b29e2ed402
 kfp==2.18.3 \
     --hash=sha256:47ab2a6e89e3140b15b691f66732f4f7f9ab6ad92cc8788c16498d6cc059c007
 kfp-kubernetes==2.18.3 \
