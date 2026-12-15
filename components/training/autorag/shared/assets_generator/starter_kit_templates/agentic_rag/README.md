@@ -137,6 +137,26 @@ curl -sk https://<agent-route>/v1/responses \
   -d '{"input":"What is vLLM?"}'
 ```
 
+### Select the retrieval collection per request
+
+The OpenAI Responses API `tools` field selects the retrieval collection for a
+single request — no ConfigMap edit or redeploy. Pass a `file_search` tool whose
+`vector_store_ids` entry names a collection for the configured provider:
+
+```bash
+curl -sk https://<agent-route>/v1/responses \
+  -H "X-Api-Key: $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"What is AutoRAG?", "tools": [{"type": "file_search", "vector_store_ids": ["<collection-name>"]}]}'
+```
+
+A request without `tools` uses the collection from `agent_config.json`. A
+nonexistent collection returns 404; a collection indexed with a different
+embedding dimension returns 400. Only `file_search` tools and the `auto` /
+`{"type": "file_search"}` `tool_choice` values are supported; anything else
+returns 400. Per-collection retrievers are cached per running instance, so
+repeat requests reuse the database connection.
+
 Additional optimized patterns are available in the RAG patterns artifact:
 
 ```text
