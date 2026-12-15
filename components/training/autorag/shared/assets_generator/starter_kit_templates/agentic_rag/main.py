@@ -98,9 +98,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.rag = RAG
     app.state.model_mode = config.model_mode
     yield
+    for pooled_rag in _COLLECTION_POOL.values():
+        _close_rag(pooled_rag)
+    _COLLECTION_POOL.clear()
     RAG = None
     CONFIG = None
-    _COLLECTION_POOL.clear()
     app.state.rag = None
 
 
@@ -124,6 +126,7 @@ def _select_collection(request: ResponsesRequest) -> str | None:
 
     Returns ``None`` for the configured default collection.
     """
+    vector_store_ids: list[str] = []
     if request.tools is not None:
         for tool in request.tools:
             if tool.type != "file_search":
@@ -139,18 +142,33 @@ def _select_collection(request: ResponsesRequest) -> str | None:
                 status_code=400,
                 detail="Multiple vector_store_ids are not supported; provide exactly one collection.",
             )
-        if vector_store_ids:
-            return vector_store_ids[0]
     if request.tool_choice is not None and request.tool_choice not in ("auto", {"type": "file_search"}):
         raise HTTPException(
             status_code=400,
             detail=f"Unsupported tool_choice '{request.tool_choice}'. Only 'auto' and the file_search tool are supported.",
         )
+    if vector_store_ids:
+        return vector_store_ids[0]
     return None
 
 
+def _close_rag(rag: Any) -> None:
+    """Best-effort release of a pooled RAG instance's vector store client."""
+    store = getattr(getattr(rag, "retriever", None), "_vector_store", None)
+    close = getattr(store, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:  # pylint: disable=broad-except
+            logger.warning("Failed to close a pooled vector store client.", exc_info=True)
+
+
 def _rag_for(collection: str | None) -> Any:
-    """Return the RAG instance serving ``collection``, building and caching per-collection overrides."""
+    """Return the RAG instance serving ``collection``, building and caching per-collection overrides.
+
+    Evicted instances are closed; a request that still holds one may fail and retry —
+    acceptable given the pool limit and short request lifetimes.
+    """
     if collection is None or collection == CONFIG.collection_name:
         return RAG
     with _POOL_LOCK:
@@ -163,7 +181,8 @@ def _rag_for(collection: str | None) -> Any:
         else:
             _COLLECTION_POOL.move_to_end(collection)
         while len(_COLLECTION_POOL) > _POOL_LIMIT:
-            _COLLECTION_POOL.popitem(last=False)
+            _name, evicted = _COLLECTION_POOL.popitem(last=False)
+            _close_rag(evicted)
     return rag
 
 
@@ -212,7 +231,7 @@ async def responses(request: ResponsesRequest):
 
     collection = _select_collection(request)
     try:
-        rag = _rag_for(collection)
+        rag = await asyncio.to_thread(_rag_for, collection)
     except CollectionNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except CollectionDimensionError as exc:

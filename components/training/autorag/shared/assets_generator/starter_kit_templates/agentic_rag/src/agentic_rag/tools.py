@@ -59,8 +59,9 @@ def validate_collection_override(config: AgentConfig, collection_name: str) -> N
                 raise CollectionNotFoundError(f"Vector collection '{collection_name}' does not exist.")
             dimension = _collection_dimension(client, collection_name)
         except MilvusException as exc:
-            # e.g. names the provider rejects outright — no such collection can exist.
-            raise CollectionNotFoundError(f"Vector collection '{collection_name}' is not usable: {exc}") from exc
+            if exc.code == 1100:
+                raise CollectionNotFoundError(f"Vector collection '{collection_name}' is not usable: {exc}") from exc
+            raise
         if dimension is not None and dimension != config.embedding_dimension:
             raise CollectionDimensionError(
                 f"Collection '{collection_name}' was indexed with dimension {dimension}; "

@@ -150,12 +150,13 @@ curl -sk https://<agent-route>/v1/responses \
   -d '{"input":"What is AutoRAG?", "tools": [{"type": "file_search", "vector_store_ids": ["<collection-name>"]}]}'
 ```
 
-A request without `tools` uses the collection from `agent_config.json`. A
-nonexistent collection returns 404; a collection indexed with a different
-embedding dimension returns 400. Only `file_search` tools and the `auto` /
-`{"type": "file_search"}` `tool_choice` values are supported; anything else
-returns 400. Per-collection retrievers are cached per running instance, so
-repeat requests reuse the database connection.
+A request without `tools` uses the collection from `agent_config.json`. For
+Milvus, a nonexistent (or invalid) collection returns 404 and a collection
+indexed with a different embedding dimension returns 400; other providers
+surface their own provider errors instead. Only `file_search` tools and the
+`auto` / `{"type": "file_search"}` `tool_choice` values are supported;
+anything else returns 400. Per-collection retrievers are cached per running
+instance, so repeat requests reuse the database connection.
 
 Additional optimized patterns are available in the RAG patterns artifact:
 
