@@ -165,17 +165,17 @@ class TestDocumentsRagOptimizationPipelineUnit:
         executors = spec["deploymentSpec"]["executors"]
         platform_executors = platform_spec["platforms"]["kubernetes"]["deploymentSpec"]["executors"]
 
-        gpu = executors["exec-text-extraction"]["container"]["resources"]["accelerator"]
-        cpu = executors["exec-text-extraction-2"]["container"]["resources"]
+        cpu = executors["exec-text-extraction"]["container"]["resources"]
+        gpu = executors["exec-text-extraction-2"]["container"]["resources"]["accelerator"]
         assert gpu["resourceType"] == "nvidia.com/gpu"
         assert gpu["resourceCount"] == "1"
         assert "accelerator" not in cpu
-        assert executors["exec-text-extraction"]["container"]["image"] == AUTORAG_CUDA_IMAGE
-        assert executors["exec-text-extraction-2"]["container"]["image"] == AUTORAG_IMAGE
-        assert platform_executors["exec-text-extraction"]["nodeAffinity"] == [
+        assert executors["exec-text-extraction"]["container"]["image"] == AUTORAG_IMAGE
+        assert executors["exec-text-extraction-2"]["container"]["image"] == AUTORAG_CUDA_IMAGE
+        assert platform_executors["exec-text-extraction-2"]["nodeAffinity"] == [
             {"matchExpressions": [{"key": "kubernetes.io/arch", "operator": "In", "values": ["amd64", "arm64"]}]}
         ]
-        assert "nodeAffinity" not in platform_executors["exec-text-extraction-2"]
+        assert "nodeAffinity" not in platform_executors["exec-text-extraction"]
 
     def test_compiled_pipeline_wires_neo4j_ca_cert_to_ai4rag_tasks(self):
         """The optional private CA reaches both tasks that initialize Neo4j."""
