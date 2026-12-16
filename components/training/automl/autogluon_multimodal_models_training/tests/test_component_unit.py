@@ -6,17 +6,56 @@ import sys
 from pathlib import Path
 from time import time
 from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from kfp import dsl
 
-from ..component import autogluon_multimodal_models_training
+from ..component import EXPERIMENT_NOTEBOOK_TEMPLATE, autogluon_multimodal_models_training
 
 CHECKPOINT_LICENSES = {
     "mobilenetv3_small_100.lamb_in1k": "Apache-2.0",
     "efficientnet_b0.ra_in1k": "Apache-2.0",
     "swin_tiny_patch4_window7_224.ms_in1k": "MIT",
 }
+
+
+@pytest.mark.parametrize(
+    ("pipeline_server", "expected_host"),
+    [
+        ("http://pipelines.example.test", None),
+        ("https:///pipelines", None),
+        ("https://pipelines.example.test:invalid", None),
+        ("https://bad host", None),
+        ("https://[::1", None),
+        ("https://pipelines.example.test", "https://pipelines.example.test"),
+        ("HTTPS://pipelines.example.test:8443/pipelines", "https://pipelines.example.test:8443/pipelines"),
+    ],
+)
+def test_experiment_notebook_validates_server_before_accessing_token(monkeypatch, pipeline_server, expected_host):
+    """Validate the endpoint before reading credentials or starting a KFP client."""
+    notebook = json.loads(EXPERIMENT_NOTEBOOK_TEMPLATE.read_text(encoding="utf-8"))
+    source = "".join(next(cell["source"] for cell in notebook["cells"] if cell["id"] == "connect"))
+    read_env = Mock(return_value=None)
+    prompt = Mock(return_value="test-token")
+    client = Mock()
+    client.return_value.get_run.return_value.runtime_config.parameters = {}
+    monkeypatch.setitem(sys.modules, "os", SimpleNamespace(environ=SimpleNamespace(get=read_env)))
+    monkeypatch.setitem(sys.modules, "getpass", SimpleNamespace(getpass=prompt))
+    monkeypatch.setitem(sys.modules, "kfp", SimpleNamespace(Client=client))
+    settings = {"source_run_id": "test-run", "pipeline_server": pipeline_server, "namespace": "test-project"}
+
+    if expected_host is None:
+        with pytest.raises(ValueError, match="HTTPS endpoint with a hostname"):
+            exec(source, settings)
+        read_env.assert_not_called()
+        prompt.assert_not_called()
+        client.assert_not_called()
+    else:
+        exec(source, settings)
+        read_env.assert_called_once_with("KFP_TOKEN")
+        prompt.assert_called_once()
+        client.assert_called_once_with(host=expected_host, namespace="test-project", existing_token="test-token")
 
 
 @pytest.mark.parametrize(
