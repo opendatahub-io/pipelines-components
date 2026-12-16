@@ -200,6 +200,7 @@ def documents_rag_optimization_pipeline(
     component_stage_map_task = publish_component_stage_map(
         model_mode=model_mode,
         db_provider=db_provider,
+        gpu_acceleration=gpu_acceleration,
         pipeline_id=PIPELINE_NAME,
         run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER,
     )
