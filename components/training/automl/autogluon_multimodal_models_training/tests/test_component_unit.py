@@ -134,7 +134,7 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     component_status = dsl.Artifact(uri=str(tmp_path / "status"))
     experiment = dsl.Artifact(uri=str(tmp_path / "experiment-notebook"))
     run_training = autogluon_multimodal_models_training.python_func
-    arguments = (str(split_path), model, leaderboard, component_status, experiment)
+    arguments = (str(split_path), str(tmp_path), model, leaderboard, component_status, experiment)
     if checkpoint_mode == "missing":
         with pytest.raises(FileNotFoundError, match="Missing AutoMM image checkpoint file"):
             run_training(*arguments, use_gpu=False)
@@ -373,7 +373,8 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     model = dsl.Model(uri=str(tmp_path / "model"))
     leaderboard = dsl.HTML(uri=str(tmp_path / "leaderboard.html"))
     result = autogluon_multimodal_models_training.python_func(
-        str(split_path),
+        split_path.name,
+        str(tmp_path),
         model,
         leaderboard,
         dsl.Artifact(uri=str(tmp_path / "status")),

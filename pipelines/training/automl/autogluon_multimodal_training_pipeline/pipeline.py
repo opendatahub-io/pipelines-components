@@ -143,6 +143,7 @@ def create_autogluon_multimodal_training_pipeline(
         )
         trainer = trainer_component(
             split_manifest_path=loader.outputs["Output"],
+            workspace_path=dsl.WORKSPACE_PATH_PLACEHOLDER,
             use_gpu=use_gpu,
             eval_metric=eval_metric,
             positive_class=positive_class,

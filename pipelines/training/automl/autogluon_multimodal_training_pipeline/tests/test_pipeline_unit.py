@@ -5,6 +5,7 @@ import sys
 
 import pytest
 from kfp.compiler import Compiler
+from kfp.dsl import WORKSPACE_PATH_PLACEHOLDER
 
 from .. import autogluon_multimodal_training_pipeline, create_autogluon_multimodal_training_pipeline
 
@@ -45,8 +46,11 @@ def test_compiled_prototype(tmp_path, use_gpu, image_mode):
     assert root["outputDefinitions"]["artifacts"]["leaderboard"]["artifactType"]["schemaTitle"] == "system.HTML"
     assert "model_uri" in root["outputDefinitions"]["parameters"]
     tasks = root["dag"]["tasks"]
-    trainer_component = spec["components"][tasks["autogluon-multimodal-models-training"]["componentRef"]["name"]]
+    trainer_task = tasks["autogluon-multimodal-models-training"]
+    trainer_component = spec["components"][trainer_task["componentRef"]["name"]]
     assert "metrics" not in trainer_component["outputDefinitions"]["artifacts"]
+    workspace_input = trainer_task["inputs"]["parameters"]["workspace_path"]
+    assert workspace_input["runtimeValue"]["constant"] == WORKSPACE_PATH_PLACEHOLDER
     assert tasks["multimodal-image-data-loader"]["dependentTasks"] == ["publish-component-stage-map"]
     assert (
         root["dag"]["outputs"]["artifacts"]["model"]["artifactSelectors"][0]["outputArtifactKey"] == "models_artifact"

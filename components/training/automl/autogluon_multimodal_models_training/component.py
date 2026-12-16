@@ -41,6 +41,7 @@ copy2(Path(leaderboard_utils.__file__).with_name(LEADERBOARD_TEMPLATE), _runtime
 )
 def autogluon_multimodal_models_training(
     split_manifest_path: str,
+    workspace_path: str,
     models_artifact: dsl.Output[dsl.Model],
     leaderboard: dsl.Output[dsl.HTML],
     component_status: dsl.Output[dsl.Artifact],
@@ -53,7 +54,8 @@ def autogluon_multimodal_models_training(
     """Train curated AutoMM backbones sequentially, rank on selection, and report holdout scores.
 
     Args:
-        split_manifest_path: Staged dataset split manifest in the run workspace.
+        split_manifest_path: Absolute or workspace-relative path to the staged dataset split manifest.
+        workspace_path: Run-scoped workspace shared with the image loader.
         models_artifact: Standalone predictors, notebooks, model metadata, and evaluation JSON files.
         leaderboard: HTML table and artifact metadata for the backbone sweep.
         component_status: Stage status for training, ranking, holdout evaluation, and publishing.
@@ -253,7 +255,7 @@ def autogluon_multimodal_models_training(
                         if not (local_path / filename).is_file():
                             raise FileNotFoundError(f"Missing AutoMM image checkpoint file: {local_path / filename}")
                     checkpoint_paths[checkpoint] = str(local_path)
-            split_path = Path(split_manifest_path)
+            split_path = Path(workspace_path) / split_manifest_path
             staged = json.loads(split_path.read_text(encoding="utf-8"))
             frames = {split: frame(staged["splits"][split]) for split in ("train", "tuning", "selection", "holdout")}
             is_regression = staged["task_type"] == "regression"

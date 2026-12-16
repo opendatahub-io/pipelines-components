@@ -10,7 +10,8 @@ Train curated AutoMM backbones sequentially, rank on selection, and report holdo
 
 | Parameter | Type | Default | Description |
 | --------- | ---- | ------- | ----------- |
-| `split_manifest_path` | `str` | `None` | Staged dataset split manifest in the run workspace. |
+| `split_manifest_path` | `str` | `None` | Absolute or workspace-relative path to the staged dataset split manifest. |
+| `workspace_path` | `str` | `None` | Run-scoped workspace shared with the image loader. |
 | `models_artifact` | `dsl.Output[dsl.Model]` | `None` | Standalone predictors, notebooks, model metadata, and evaluation JSON files. |
 | `leaderboard` | `dsl.Output[dsl.HTML]` | `None` | HTML table and artifact metadata for the backbone sweep. |
 | `component_status` | `dsl.Output[dsl.Artifact]` | `None` | Stage status for training, ranking, holdout evaluation, and publishing. |
