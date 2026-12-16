@@ -1,8 +1,6 @@
-ai4rag==0.28.0
+ai4rag==0.28.1
 pytest
 pytest-mock
 nbformat
 fastapi
 httpx
-kfp
-kfp-kubernetes
