@@ -43,6 +43,11 @@ def rag_templates_optimization(
     Generated indexing specs forward ``settings.generation.language.code`` as
     ``ocr_lang`` so production extraction uses the optimization run's OCR language.
 
+    Generated ``pattern.json`` indexing specs include ``gpu_acceleration`` and list
+    it in ``overrides_allowed``. Use them with an indexing pipeline version whose
+    signature supports ``gpu_acceleration``; older compiled pipelines and strict
+    validators do not recognize the field.
+
     Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also
     included in artifact metadata. Ranking uses the emitted optimization mean before HTML formatting,
     which may already be rounded to four decimal places.
