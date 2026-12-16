@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12, <3.15"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -32,7 +32,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ai4rag", specifier = "==0.27.0" },
+    { name = "ai4rag", specifier = "==0.28.0" },
     { name = "certifi" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "flask", specifier = ">=3.1" },
@@ -49,7 +49,7 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "ai4rag"
-version = "0.27.0"
+version = "0.28.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asyncpg" },
@@ -73,9 +73,9 @@ dependencies = [
     { name = "scikit-learn" },
     { name = "unitxt" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/09/da/9220915cd4d086e805cc28b2d7d1b1ae080c35df97201998b034bb1b3a73/ai4rag-0.27.0.tar.gz", hash = "sha256:ef11a26ebf5ccf1714808cce4d02655a511060c2ad20bd6d08329bf99c8cb1d6", size = 204511, upload-time = "2026-11-25T15:28:06.743Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/28/2a/d2282bb2ed87d40e7a7d1ed9a26e41143c9d7b423012c1e7d252f36c2499/ai4rag-0.28.0.tar.gz", hash = "sha256:241228464c7e2ea44a36484c31294fdcf68fb3b9ef9df45e6d0b5597885b0f9d", size = 217545, upload-time = "2026-12-10T12:34:22.11Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5a/81/b1e88b134312d5e73820f7eb6783f733731b21fb128782320f12e361c6a4/ai4rag-0.27.0-py3-none-any.whl", hash = "sha256:99dc918d311e5f3667a6eb1c301a1296497b85e3ac7d7a4a18bb8aa569a9c8c4", size = 239393, upload-time = "2026-11-25T15:28:05.377Z" },
+    { url = "https://files.pythonhosted.org/packages/65/4d/f7dc928aee6032b870699052305715cacfa807852a8ac16f509764bdafb9/ai4rag-0.28.0-py3-none-any.whl", hash = "sha256:dfd2540d0961b6d200d9fe51ca1544936d2dfca8c1fc86529e4f3e2d811bcd0b", size = 253660, upload-time = "2026-12-10T12:34:20.311Z" },
 ]
 
 [[package]]

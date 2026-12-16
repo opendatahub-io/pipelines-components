@@ -59,12 +59,12 @@ def example_pipeline():
   - Kubeflow:
     - Name: Pipelines, Version: >=2.15.2
   - External Services:
-    - Name: ai4rag, Version: ~=0.27.0
+    - Name: ai4rag, Version: ~=0.28.0
 - **Tags**:
   - data-processing
   - autorag
   - text-extraction
-- **Last Verified**: 2026-11-27 00:00:00+00:00
+- **Last Verified**: 2026-12-11 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:
