@@ -220,7 +220,20 @@ def documents_indexing_pipeline(
 
     use_secret_as_env(documents_discovery_task, input_data_secret_name, S3_SECRET_ENV_KEYS)
 
-    with dsl.If(gpu_acceleration == True, name="gpu-extraction"):  # noqa: E712
+    with dsl.If(gpu_acceleration == False, name="cpu-extraction"):  # noqa: E712
+        cpu_extraction_task = text_extraction(
+            documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
+            preset=preset,
+            gpu_acceleration=False,
+            ocr_lang=ocr_lang,
+        )
+        cpu_extraction_task.set_caching_options(False)
+        cpu_extraction_task.set_cpu_request("2").set_memory_request("8Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
+            MAX_MEMORY
+        )
+        use_secret_as_env(cpu_extraction_task, input_data_secret_name, S3_SECRET_ENV_KEYS)
+
+    with dsl.Else(name="gpu-extraction"):
         gpu_extraction_task = text_extraction(
             documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
             preset=preset,
@@ -236,25 +249,12 @@ def documents_indexing_pipeline(
         gpu_extraction_task.set_container_image(AUTORAG_CUDA_IMAGE)
         kubernetes.add_node_affinity(gpu_extraction_task, match_expressions=CUDA_ARCH_AFFINITY)
 
-    with dsl.Else(name="cpu-extraction"):
-        cpu_extraction_task = text_extraction(
-            documents_descriptor=documents_discovery_task.outputs["discovered_documents"],
-            preset=preset,
-            gpu_acceleration=False,
-            ocr_lang=ocr_lang,
-        )
-        cpu_extraction_task.set_caching_options(False)
-        cpu_extraction_task.set_cpu_request("2").set_memory_request("8Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(
-            MAX_MEMORY
-        )
-        use_secret_as_env(cpu_extraction_task, input_data_secret_name, S3_SECRET_ENV_KEYS)
-
     for task in (gpu_extraction_task, cpu_extraction_task):
         for name, value in EXTRACTION_THREAD_LIMITS.items():
             task.set_env_variable(name, value)
 
     extracted_text = dsl.OneOf(
-        gpu_extraction_task.outputs["extracted_text"], cpu_extraction_task.outputs["extracted_text"]
+        cpu_extraction_task.outputs["extracted_text"], gpu_extraction_task.outputs["extracted_text"]
     )
 
     def index_documents(**model_inputs):
