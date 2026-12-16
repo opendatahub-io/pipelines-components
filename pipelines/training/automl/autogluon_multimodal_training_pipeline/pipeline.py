@@ -181,19 +181,29 @@ autogluon_multimodal_training_pipeline = create_autogluon_multimodal_training_pi
 
 if __name__ == "__main__":
     import argparse
+    import os
+    from pathlib import Path
 
     from kfp.compiler import Compiler
 
+    image_env = "RELATED_IMAGE_ODH_AUTOML_MULTIMODAL_IMAGE"
     parser = argparse.ArgumentParser(description=__doc__)
     images = parser.add_mutually_exclusive_group()
-    images.add_argument("--image", help="Use a prebuilt image for all tasks and skip runtime installs.")
+    images.add_argument("--image", help=f"Use a prebuilt image for all tasks. Defaults to {image_env} if set.")
     images.add_argument("--trainer-image", help="Override the trainer's PyTorch base image, for example with a mirror.")
-    parser.add_argument("--output", default="autogluon-multimodal-training-pipeline.yaml")
+    parser.add_argument(
+        "--output",
+        default=str(Path(__file__).with_suffix(".yaml")),
+        help="Write to pipeline.yaml beside this script by default.",
+    )
     parser.add_argument("--cpu", action="store_true", help="Compile without a GPU request for development.")
     args = parser.parse_args()
+    runtime_image = args.image
+    if runtime_image is None and args.trainer_image is None:
+        runtime_image = os.getenv(image_env, "").strip() or None
     Compiler().compile(
         create_autogluon_multimodal_training_pipeline(
-            args.image, use_gpu=not args.cpu, trainer_image=args.trainer_image
+            runtime_image, use_gpu=not args.cpu, trainer_image=args.trainer_image
         ),
         package_path=args.output,
     )

@@ -116,23 +116,28 @@ docker build --platform linux/amd64 \
   -f components/training/automl/autogluon_multimodal_models_training/Containerfile \
   -t "$AUTOMM_IMAGE" .
 docker push "$AUTOMM_IMAGE"
-python pipelines/training/automl/autogluon_multimodal_training_pipeline/pipeline.py --image "$AUTOMM_IMAGE"
+export RELATED_IMAGE_ODH_AUTOML_MULTIMODAL_IMAGE="$AUTOMM_IMAGE"
+uv run python pipelines/training/automl/autogluon_multimodal_training_pipeline/pipeline.py
 ```
+
+The compiler writes `pipeline.yaml` alongside `pipeline.py`. Pass `--output` to
+choose a different path or `--image` to specify the prebuilt image on the command
+line.
 
 The image build downloads the [pinned Hugging Face files](../../../../components/training/automl/autogluon_multimodal_models_training/checkpoints.json),
 verifies their SHA-256 digests, and packages each backbone as `config.json` and
 `pytorch_model.bin` under `/opt/automm/checkpoints`. That directory also contains
-`manifest.json` with the source revisions and file digests. With `--image`, all
-tasks use the prebuilt image and the trainer loads the packaged weights with
+`manifest.json` with the source revisions and file digests. All tasks use the
+configured prebuilt image and the trainer loads the packaged weights with
 `HF_HUB_OFFLINE=1`. Training requests one NVIDIA GPU by default. Compile with
 `--cpu` to run a small development test without requesting a GPU.
 
-Compiling without `--image` uses the connected prototype. Its trainer installs
+Compiling without a prebuilt image configured uses the connected prototype. Its trainer installs
 dependencies at startup and resolves the model names through TIMM. Use
 `--trainer-image` to point that prototype to a cluster-accessible mirror of
 its PyTorch base.
 
-Upload `autogluon-multimodal-training-pipeline.yaml` and supply the Secret name,
+Upload `pipeline.yaml` from the MultiModal pipeline directory and supply the Secret name,
 bucket, manifest key, and the column names. For the example manifest, set
 `image_columns=["image_key"]`, `label_column=category`, and `task_type=binary`.
 The tasks disable caching so a fresh run reads the current objects.
@@ -141,7 +146,7 @@ To submit through the SDK, use an authenticated KFP client for your pipeline ser
 
 ```python
 run = client.create_run_from_pipeline_package(
-    "autogluon-multimodal-training-pipeline.yaml",
+    "pipelines/training/automl/autogluon_multimodal_training_pipeline/pipeline.yaml",
     arguments={
         "train_data_secret_name": "my-s3-connection",
         "train_data_bucket_name": "training",
