@@ -8,11 +8,11 @@ API module: `kfp_components.components.training.autorag.shared.assets_generator.
 
 ## Template Rendering
 
-The MaaS indexing template installs `ai4rag[text-extraction]` for the generated
+The vector indexing template installs `ai4rag[text-extraction]` for the generated
 notebook's ai4rag version. That extra supplies `rapidocr~=3.9.2` and
 `onnxruntime~=1.25.0`, replacing separate OCR package installation commands.
 
-Both MaaS and knowledge-graph indexing templates use this extra and default to
+Both vector and knowledge-graph indexing templates use this extra and default to
 connected mode. Set `RHOAI_NOTEBOOK_CLUSTER_MODE=disconnected` in a workbench;
 `NOTEBOOK_CLUSTER_MODE` takes precedence when set, including in AutoX Jobs. Both
 variables accept `connected` or `disconnected`. Run All uses the selected mode
@@ -51,6 +51,17 @@ Indexing includes S3 discovery, extraction, chunking, and graph construction; in
 includes query examples and optional benchmark evaluation snippets.
 
 API module: `kfp_components.components.training.autorag.shared.assets_generator.templates`
+
+## Model connections
+
+MaaS notebooks prompt for `MAAS_BASE_URL` and `MAAS_API_KEY` when those variables
+are unset. Direct notebooks use the endpoint URL and model ID supplied in the
+role variables listed in the setup cell. Select an embedding model compatible
+with the collection you query. Vector indexing needs only the embedding role.
+Graph indexing and both inference notebooks also need the generation role.
+Provide a non-empty API key or omit the variable for an unauthenticated endpoint.
+A blank value raises an error during notebook setup. The setup instructions
+cover custom CA trust and when to use a fresh collection.
 
 ## RAG Template Registry
 

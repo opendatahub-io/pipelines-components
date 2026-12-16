@@ -5,28 +5,12 @@ import json
 import os
 import re
 import time
+from collections.abc import Iterable
 
 from openshell.core import log
 from openshell.core.config import KitConfig
 from openshell.core.log import KitError
 
-VECTOR_STORE_KEYS = (
-    "MILVUS_URI",
-    "MILVUS_TOKEN",
-    "MILVUS_CA_CERT",
-    "PGVECTOR_HOST",
-    "PGVECTOR_PORT",
-    "PGVECTOR_DB",
-    "PGVECTOR_USER",
-    "PGVECTOR_PASSWORD",
-    "PGVECTOR_CA_CERT",
-    "NEO4J_URI",
-    "NEO4J_USERNAME",
-    "NEO4J_PASSWORD",
-    "NEO4J_DATABASE",
-    "NEO4J_CA_CERT",
-)
-_PEM_MARKER = "-----BEGIN CERTIFICATE-----"
 _BASE_IMAGE_ARG_RE = re.compile(r"^\s*ARG\s+BASE_IMAGE=(.+?)\s*$", re.MULTILINE)
 
 
@@ -194,7 +178,8 @@ def refresh_certs(config: KitConfig, cli) -> None:
     """Write mTLS certificates and register the cluster gateway."""
     log.step("Refreshing openShell client certificates...")
     mtls_dir = config.cli_state / "gateways" / config.gateway_name / "mtls"
-    mtls_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not log.dry_run():
+        mtls_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     for key in ("ca.crt", "tls.crt", "tls.key"):
         escaped = key.replace(".", "\\.")
         encoded = (
@@ -251,43 +236,18 @@ def grant_image_pullers(config: KitConfig) -> None:
         )
 
 
-def read_secret(namespace: str, name: str, key: str) -> str:
-    """Return a decoded secret entry, or an empty string when absent."""
+def read_secret(namespace: str, name: str, keys: Iterable[str]) -> dict[str, str]:
+    """Read and decode the requested entries without logging Secret contents."""
     result = oc("get", "secret", name, "-n", namespace, "-o", "json", check=False, capture=True)
+    if log.dry_run():
+        return {}
+    if result.returncode:
+        raise KitError(f"Could not read Secret {name!r} in project {namespace!r}.")
     try:
-        data = json.loads(result.stdout or "{}").get("data", {})
-    except json.JSONDecodeError:
-        return ""
-    if key not in data:
-        return ""
-    try:
-        return base64.b64decode(data[key]).decode("utf-8")
-    except (ValueError, UnicodeDecodeError):
-        return ""
-
-
-def load_secrets(config: KitConfig) -> dict[str, str]:
-    """Read MaaS and vector database settings from the configured secrets."""
-    env = dict(config.environ)
-    maas_name = config.values.get("secrets", {}).get("maas_secret_name", "")
-    db_name = env.get("DB_SECRET_NAME") or config.values.get("secrets", {}).get("db_secret_name", "")
-    if maas_name and maas_name != "__MAAS_SECRET_NAME__":
-        for key in ("MAAS_BASE_URL", "MAAS_API_KEY"):
-            value = read_secret(config.namespace, maas_name, key)
-            if value:
-                env[key] = value
-    if db_name and db_name != "__DB_SECRET_NAME__":
-        for key in VECTOR_STORE_KEYS:
-            if env.get(key):
-                continue
-            value = read_secret(config.namespace, db_name, key)
-            if value:
-                env[key] = value
-    for key in ("MILVUS_CA_CERT", "PGVECTOR_CA_CERT", "NEO4J_CA_CERT"):
-        value = env.get(key, "")
-        if value and _PEM_MARKER in value:
-            env[key] = base64.b64encode(value.encode("utf-8")).decode("ascii")
-    return env
+        data = json.loads(result.stdout).get("data", {})
+        return {key: base64.b64decode(data[key], validate=True).decode("utf-8") for key in keys if key in data}
+    except (AttributeError, TypeError, ValueError):
+        raise KitError(f"Could not decode Secret {name!r} in project {namespace!r}.") from None
 
 
 def apply_route(config: KitConfig, host: str) -> None:

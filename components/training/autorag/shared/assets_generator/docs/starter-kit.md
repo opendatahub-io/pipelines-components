@@ -32,13 +32,84 @@ require a collection that has already been indexed; document indexing is a separ
 pipeline step.
 
 Deployment requires an OpenShift cluster with the Agent Sandbox operator, a logged-in
-`oc` client, the `openshell` CLI, `podman`, `uv`, `python3`, and `curl`.
+`oc` client, a compatible `openshell` CLI, `uv`, `python3`, and `curl`.
 The generated Makefile runs the `openshell` binary and keeps the gateway registration
 and the mTLS client certificates in `~/.config/openshell`.
 It also requires an OpenShell gateway that is already installed on the cluster.
 Setting up the gateway is a one-time cluster prerequisite and is not part of the
-generated starter kit. MaaS must provide reachable chat and embedding models, and
-agentic templates require a chat model that supports tool calling.
+generated starter kit. Both model modes require reachable chat and embedding
+endpoints. Agentic templates require a chat model that supports tool calling.
+
+### Cluster permissions
+
+Deploying as a cluster user (not an administrator) needs the permissions below.
+Verify them with `oc auth can-i` before deploying; a missing entry fails the
+corresponding step.
+
+| Scope | Permissions |
+|---|---|
+| Starter-kit namespace | `get` secrets, configmaps, pods; `create`/`delete` secrets, serviceaccounts, rolebindings; `create`/`patch` buildconfigs, `create` imagestreams, `create` builds, `create` `builds/instantiatebinary`, `get` builds; `create` `serviceaccounts/token` (agent and reviewer tokens) |
+| `openshell` gateway namespace | `get` secret `openshell-client-tls`, `get` route `openshell-gateway`, `get`/`patch` sandboxes (Agent Ops framework annotation); `create` `serviceaccounts/token`; `create`/`patch`/`delete` routes |
+| Cluster scope | `get` `ingresses.config.openshift.io` (Route domain) |
+
+A cluster administrator can grant the gateway-namespace access with the Role and
+RoleBinding below. Save them as `openshell-starter-kit-rbac.yaml`, replacing
+`<username>` with the deploying user, `<sandbox-sa>` with the configured sandbox
+ServiceAccount (`openshell-sandbox` unless `OPENSHELL_SANDBOX_SA` is
+customized), and `<agent-route>` with the kit's agent Route name (the
+application name):
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: openshell-starter-kit
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["openshell-client-tls"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["<sandbox-sa>"]
+    verbs: ["create"]
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    verbs: ["create"]
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    resourceNames: ["openshell-gateway", "<agent-route>"]
+    verbs: ["get"]
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    resourceNames: ["<agent-route>"]
+    verbs: ["patch", "delete"]
+  - apiGroups: ["agents.x-k8s.io"]
+    resources: ["sandboxes"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: openshell-starter-kit
+  namespace: openshell
+subjects:
+  - kind: User
+    name: <username>
+roleRef:
+  kind: Role
+  name: openshell-starter-kit
+  apiGroup: rbac.authorization.k8s.io
+```
+
+```bash
+oc -n openshell apply -f openshell-starter-kit-rbac.yaml
+```
+
+`make deploy-openshell` refreshes the certificates from `openshell-client-tls`
+on every run, so read access to that Secret is required for deployment.
+
+### Gateway registration and certificates
 
 The generated Makefile registers the `openshell-gateway` route as gateway `openshift`
 and stores the mTLS client certificates from the `openshell-client-tls` secret when
@@ -46,8 +117,10 @@ you run `make refresh-certs`. Run it when a command reports `Unknown gateway
 'openshift'` or that the gateway is not registered or reachable, and after the cluster
 gateway is recreated or its certificates are rotated.
 
+### Gateway provisioning
+
 Cluster administrators can use the repository's
-[`scripts/setup-openshell-gateway.sh`](https://github.com/kubeflow/pipelines-components/blob/main/scripts/setup-openshell-gateway.sh)
+[`scripts/setup-openshell-gateway.sh`](https://github.com/opendatahub-io/pipelines-components/blob/main/scripts/setup-openshell-gateway.sh)
 for one-time gateway provisioning. Run it from the parent of a pipelines-components checkout with `oc`,
 Helm, `curl`, `jq`, and `podman` installed and the required cluster permissions:
 
@@ -64,12 +137,12 @@ When `registry.redhat.io` is not logged in, the script uses the same image names
 digests from `quay.io/rhoai` (`OPENSHELL_FALLBACK_REGISTRY`).
 Run `bash pipelines-components/scripts/setup-openshell-gateway.sh --help` for all setup overrides.
 
-!!! warning "Migrating an upstream 0.0.99 gateway"
-    The downstream 3.6 gateway cannot read the upstream 0.0.99 gateway database.
-    A cluster administrator must reset that database during migration with
-    `bash pipelines-components/scripts/setup-openshell-gateway.sh --reset` (or `OPENSHELL_RESET=true`).
-    This deletes gateway records for sandboxes, policies, and stored credentials;
-    workspace PVCs are preserved. Recreate the required sandbox deployments afterward.
+**Warning:** when migrating an upstream 0.0.99 gateway, the downstream 3.6 gateway
+cannot read its database. A cluster administrator must reset that database during
+migration with `bash pipelines-components/scripts/setup-openshell-gateway.sh --reset`
+(or `OPENSHELL_RESET=true`). This deletes gateway records for sandboxes, policies,
+and stored credentials; workspace PVCs are preserved. Recreate the required sandbox
+deployments afterward.
 
 Gateway setup automatically mirrors sandbox runtime and supervisor images into the
 cluster registry when the `add-imagepullsecrets` Kyverno policy is installed.
@@ -80,10 +153,18 @@ secrets, with `SANDBOX_CREATE_ATTEMPTS=3` by default.
 The generated Makefile has no `setup-gateway` or `teardown-gateway` targets.
 Manage the shared cluster gateway separately from starter-kit deployment.
 
+### Database connections
+
 Set database credentials in `.env` or the Kubernetes secret referenced by
 `db_secret_name` in `values.yaml`. Non-empty environment settings take precedence
-over database secret values. The secret referenced by `maas_secret_name` supplies
-`MAAS_BASE_URL` and `MAAS_API_KEY`.
+over database secret values. In MaaS mode, `maas_secret_name` supplies
+`MAAS_BASE_URL` and `MAAS_API_KEY`. In direct mode, `embedding_model_secret_name`
+and `generation_model_secret_name` supply `OPENAI_BASE_URL`, `OPENAI_MODEL`, and
+an optional `OPENAI_API_KEY` for each role. Provide a non-empty key or omit the
+field for endpoints that accept unauthenticated requests. The CLI checks both Secrets against
+`agent_config.json` and passes credentials through stdin during startup and
+token rotation. Set `OPENSHELL_MODEL_CA_BUNDLE` to a local PEM file for direct
+endpoints that use a private CA.
 
 | Store | Connection settings | Optional private CA |
 |---|---|---|
@@ -91,12 +172,13 @@ over database secret values. The secret referenced by `maas_secret_name` supplie
 | PostgreSQL/pgvector | `PGVECTOR_HOST`, optional `PGVECTOR_PORT`, `PGVECTOR_DB`, `PGVECTOR_USER`, `PGVECTOR_PASSWORD` | `PGVECTOR_CA_CERT` |
 | Neo4j | Required `NEO4J_URI` and `NEO4J_PASSWORD`; `NEO4J_USERNAME` and `NEO4J_DATABASE` default to `neo4j` | `NEO4J_CA_CERT` |
 
-CA variables accept inline PEM certificate text; pgvector deployment also accepts
-base64-encoded PEM. The Makefile loads these values from the database secret when
-needed, transports CA values in base64 across shell boundaries, and restores PEM
-text for the agent. Use `MILVUS_CA_CERT` in place of the obsolete `MILVUS_SERVER_CERT` key.
+CA variables accept inline PEM text or base64-encoded PEM. The CLI sends the PEM
+text to the agent through stdin. Use `MILVUS_CA_CERT` in place of the obsolete
+`MILVUS_SERVER_CERT` key.
 For Neo4j, use a verified TLS URI such as `neo4j+s://host:7687`; egress setup reads
 the host and port from that URI, defaulting to port `7687` when it is omitted.
+
+### Sandbox image and runtime settings
 
 The generated OpenShell image includes Python 3.12 and `proxychains4`. The Makefile
 sets `OPENSHELL_GRPC_PROXY_PORT=18080` when starting the agent, enabling a local
@@ -129,17 +211,19 @@ Export environment settings before running `make`. Make variables such as
 `OPENSHELL_GATEWAY_NAME` and `OPENSHELL_CLI_STATE` can also be passed on its command
 line.
 
+### Deploying the kit
+
 Run these commands from the extracted starter-kit directory:
 
 ```bash
-uv lock --upgrade-package ai4rag
+uv lock --check
 make build-openshell
 make refresh-certs
 make deploy-openshell
 ```
 
-Run `make refresh-certs` if the gateway registration or the mTLS client certificates
-are missing or stale.
+Upgrading `ai4rag` is a separate, explicit step: bump the `ai4rag==` pin in
+`pyproject.toml`, run `uv lock`, then rebuild and redeploy the kit.
 
 Sandbox creation checks gateway connectivity before replacing an existing sandbox.
 Run `make undeploy-openshell` to remove the sandbox and agent route; shared gateway

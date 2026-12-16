@@ -1,9 +1,68 @@
 import json
 import warnings
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 from kfp_components.components.training.autorag.shared.assets_generator.notebook import Notebook
+from kfp_components.components.training.autorag.shared.model_selection import pattern_model_mode
+
+_SHARED = "kfp_components.components.training.autorag.shared"
+
+
+def shared_module_source(name: str) -> str:
+    """Read a shared runtime module from the installed wheel."""
+    return files(_SHARED).joinpath(f"{name}.py").read_text(encoding="utf-8")
+
+
+def _model_setup(notebook_template: str, settings: dict[str, Any]) -> dict[str, str]:
+    """Render the model setup cell and instructions for the roles used by the notebook."""
+    roles = ("embedding",) if notebook_template == "maas_indexing" else ("embedding", "generation")
+    mode = pattern_model_mode(*(settings.get(role, {}).get("binding") for role in ("embedding", "generation")))
+    if mode == "direct":
+        instructions = [
+            "Set the role variables below in the workbench environment. Use the full API base URL",
+            "including any gateway path, and set the model ID to the model you want to use.",
+            "Provide a non-empty API key or omit the variable if the endpoint accepts unauthenticated requests.",
+            "Add private CA certificates to the workbench trust store or set `SSL_CERT_FILE`.",
+            "",
+        ]
+        code = [shared_module_source("direct_models").strip(), ""]
+        for role in roles:
+            prefix = f"{role.upper()}_OPENAI_"
+            secret_name = settings[role]["binding"]["secret_name"]
+            instructions.append(
+                f"- `{prefix}BASE_URL`, `{prefix}MODEL`, and optional `{prefix}API_KEY` from "
+                f"a workbench connection such as Secret `{secret_name}`."
+            )
+            code.append(f"{role}_client, {role}_model_id, _ = create_direct_client({role!r})")
+    else:
+        instructions = [
+            "Set `MAAS_BASE_URL` and `MAAS_API_KEY` for OpenShift AI Models-as-a-Service (MaaS)",
+            "or enter them when prompted. All models use the same MaaS client.",
+        ]
+        code = [
+            "import getpass",
+            "import os",
+            "from ai4rag.utils.clients.maas_client import create_maas_client",
+            "",
+            'MAAS_API_KEY = os.getenv("MAAS_API_KEY") or getpass.getpass("Please enter MAAS_API_KEY: ")',
+            'MAAS_BASE_URL = os.getenv("MAAS_BASE_URL") or getpass.getpass("Please enter MAAS_BASE_URL: ")',
+            "embedding_client = create_maas_client(base_url=MAAS_BASE_URL, api_key=MAAS_API_KEY)",
+        ]
+        if "generation" in roles:
+            code.append("generation_client = embedding_client")
+        for role in roles:
+            code.append(f"{role}_model_id = {settings.get(role, {}).get('model_id', '')!r}")
+    if "indexing" in notebook_template or notebook_template == "mass_creating_knowledge_graph":
+        instructions.extend(
+            [
+                "",
+                "Use a fresh collection and reindex if the embedding model, endpoint, or embedding behavior changes.",
+                "Confirm that any reused collection was indexed with matching settings before running.",
+            ]
+        )
+    return {"MODEL_SETUP_INSTRUCTIONS": "\n".join(instructions), "MODEL_SETUP_CODE": "\n".join(code)}
 
 
 def _format_required_env_vars(provider: str) -> str:
@@ -202,6 +261,7 @@ def generate_notebook_from_template(
     notebook = Notebook.load(
         notebook_name=f"{notebook_template}_template.ipynb",
     )
+    placeholder_mapping.update(_model_setup(notebook_template, output_data.get("settings", {})))
     filled_cells = [cell.format_source(placeholder_mapping) for cell in notebook.cells]
     if notebook_template.startswith("mass_"):
         for cell in filled_cells:

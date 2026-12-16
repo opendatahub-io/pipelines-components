@@ -3,3 +3,6 @@
 ai4rag==0.27.0
 # RHAI regex 2026.11.23 lacks a ppc64le wheel.
 regex==2026.11.19
+# RAG server payload from the starter kit (main.py / auth_wrapper.py).
+fastapi>=0.115
+uvicorn>=0.34

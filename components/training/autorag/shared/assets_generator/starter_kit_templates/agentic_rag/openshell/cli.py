@@ -27,7 +27,7 @@ _COMMANDS = {
     "build": "Build the openShell sandbox image via an OpenShift BuildConfig",
     "create": "Delete and recreate the openShell sandbox",
     "wait": "Wait until the sandbox reports Ready",
-    "egress": "Add MaaS, K8s API, and vector database egress policies",
+    "egress": "Add model, K8s API, and vector database egress policies",
     "start": "Start the agent with ServiceAccount auth inside the sandbox",
     "expose": "Expose the agent service and create the Route",
     "rotate-tokens": "Rotate ServiceAccount tokens and restart the agent",

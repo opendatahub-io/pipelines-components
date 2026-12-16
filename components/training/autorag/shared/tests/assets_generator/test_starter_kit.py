@@ -56,6 +56,9 @@ class TestGenerateStarterKit:
                 "starter_kit/agent_config.json",
                 "starter_kit/src/agentic_rag/agent.py",
                 "starter_kit/auth_wrapper.py",
+                "starter_kit/native/Containerfile.native",
+                "starter_kit/native/deploy-native.yaml",
+                "starter_kit/native/shared-rbac.yaml",
             } <= names
 
     def test_agent_config_has_filled_values(self, tmp_path):
@@ -84,6 +87,10 @@ class TestGenerateStarterKit:
             assert agent_config["vector_store"] == {
                 "provider_type": "milvus",
                 "collection_name": "test_collection",
+            }
+            assert agent_config["secrets"] == {
+                "maas_secret_name": "maas-connection",
+                "db_secret_name": "vector-db-connection",
             }
 
     def test_pgvector_provider_is_written_to_config(self, tmp_path):

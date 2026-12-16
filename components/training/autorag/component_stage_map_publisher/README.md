@@ -17,6 +17,7 @@ execution begins. An ``mlflow`` block is added from the platform-injected ``KFP_
 | `run_id` | `str` | `None` | KFP run ID for tracking (from ``dsl.PIPELINE_JOB_ID_PLACEHOLDER``). |
 | `component_stage_map` | `dsl.Output[dsl.Artifact]` | `None` | Output artifact containing the component-to-stage map. |
 | `db_provider` | `str` | `""` | DCH provider: postgres (PGVector), milvus, or neo4j. When omitted, infer graph mode from legacy database secret keys. |
+| `model_mode` | `str` | `maas` | Selects the expected Dashboard stages and their KFP task IDs. Direct mode skips model pre-selection and uses the direct preparation and optimization tasks. |
 
 ## Outputs 📤
 
@@ -34,7 +35,7 @@ execution begins. An ``mlflow`` block is added from the platform-injected ``KFP_
 - **Tags**:
   - autorag
   - run-status
-- **Last Verified**: 2026-11-12 00:00:00+00:00
+- **Last Verified**: 2026-11-30 00:00:00+00:00
 - **Owners**:
   - Approvers:
     - LukaszCmielowski

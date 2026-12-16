@@ -20,17 +20,21 @@ aiosignal==1.4.0 \
     # via aiohttp
 annotated-doc==0.0.7 \
     --hash=sha256:64a8693183db8a9636d64b51bd1bd177927545e6c319a23ecc51c11ffa770862
-    # via typer
+    # via
+    #   fastapi
+    #   typer
 annotated-types==0.8.0 \
     --hash=sha256:c024441a1cc959ca5e0a729efc937a95ea8833bd57479e5dae0604d71b133e2a
     # via pydantic
 anyio==4.16.0 \
     --hash=sha256:3dd832aceef7293f31915ff2af1970b9c827bafd0905faa7848c473695b30004
     # via
+    #   fastapi
     #   httpx
     #   httpx2
     #   langsmith
     #   openai
+    #   starlette
 appdirs==1.4.4 \
     --hash=sha256:dd391794f13d7ac71b27c488c2b01a41510cb76c34aa984c27b9a1ed5b3019f4
     # via ragas
@@ -75,6 +79,7 @@ click==8.5.1 \
     # via
     #   huggingface-hub
     #   instructor
+    #   uvicorn
 cloudpickle==3.1.3 \
     --hash=sha256:985d571d3a0237b38ad822d7d234529b35c55bac23b6aced3bc880a275db8844
     # via joblib
@@ -127,6 +132,9 @@ faiss-cpu==1.12.0 \
     --hash=sha256:a78d917419b6720fd44b27c0138b642ecdfca802e170553a8e634ff459440a74 \
     --hash=sha256:b2f9703fa5f9b4a35b8135e461dd23b3f9539b9d5f5d715f994543b884c139f1
     # via milvus-lite
+fastapi==0.165.0 \
+    --hash=sha256:88e70b4eb94282b84670a41703b1dc71597fc05dbde9f2f9e497dbe95af909be
+    # via -r requirements.in
 filelock==4.3.1 \
     --hash=sha256:8e7208dafa7062499b6e15d5516b64e221e8be0854b1ffafe898ae4f82286eb0
     # via
@@ -157,6 +165,7 @@ grpcio==1.85.3 \
     --hash=sha256:9310fac9c0ba1d43975db1b98dbd1c100b35533d56089368129bf80cc7180b7e \
     --hash=sha256:e246d473b31c4af9d9bb079e43f78721f80a06a4b1af1de2794c5751bab6048d \
     --hash=sha256:ea5bdb8998ce2521e1217138e28612b68569d004e5be12d9bd0f6df6dd7ef1a4 \
+    --hash=sha256:ed82731ca326fac6948c022833ac53ff20cbb33b81f612152ea8f43c81aff320 \
     --hash=sha256:edb77cad8e3113a71cf481745cbbfffbc3d73e3aea58f3a9df172527a98089b3
     # via
     #   milvus-lite
@@ -166,6 +175,7 @@ h11==0.16.0 \
     # via
     #   httpcore
     #   httpcore2
+    #   uvicorn
 hf-xet==1.8.0 \
     --hash=sha256:34bf3edc6c7f0ded299c9c922220f49e309340d942d2f7626aaaa03a12416145 \
     --hash=sha256:74c7e9cc07ad84e3a9b19d73171b432666c3c259495b3b43ccdb08fb7d86b026 \
@@ -401,6 +411,9 @@ openai==2.53.0 \
     #   instructor
     #   langchain-openai
     #   ragas
+opentelemetry-api==1.45.2 \
+    --hash=sha256:4fca03d132f8c440a6beb731ad82e3249dd6eba7c8432b43ba32f25df0f8b0d0
+    # via fastapi
 orjson==3.13.0 \
     --hash=sha256:71aff6a790f748a5ac89d7b5fcea3986a99c7de0a1f9d0af6571001ce1e39ce8 \
     --hash=sha256:8aa247a243f1c5c340859d72ce2ddc0fd7cbd7ec76cc73c099fe6d1006187a48 \
@@ -483,6 +496,7 @@ pydantic==2.11.10 \
     #   ai4rag
     #   docling-core
     #   docling-slim
+    #   fastapi
     #   instructor
     #   langchain
     #   langchain-classic
@@ -656,6 +670,9 @@ sqlalchemy==2.1.9 \
     # via
     #   langchain-classic
     #   langchain-community
+starlette==1.10.0 \
+    --hash=sha256:61ea1da92f275582fcb7da5a12adcc5674d94844dcb822526e9a553ac20e6107
+    # via fastapi
 tabulate==0.10.0 \
     --hash=sha256:343991f83d820bf37fa19aca80566f7b719d006a90d4ef850e947185d846c5c7
     # via docling-core
@@ -752,6 +769,7 @@ typing-extensions==4.16.0 \
     #   aiosignal
     #   anyio
     #   docling-core
+    #   fastapi
     #   grpcio
     #   httpx2
     #   huggingface-hub
@@ -759,12 +777,14 @@ typing-extensions==4.16.0 \
     #   langchain-protocol
     #   langsmith
     #   openai
+    #   opentelemetry-api
     #   pydantic
     #   pydantic-core
     #   pydantic-settings
     #   python-utils
     #   referencing
     #   sqlalchemy
+    #   starlette
     #   typing-inspect
     #   typing-inspection
 typing-inspect==0.9.0 \
@@ -773,6 +793,7 @@ typing-inspect==0.9.0 \
 typing-inspection==0.4.5 \
     --hash=sha256:6da0bb54dc2facd644153b4a61e8453ae1821bb0eb332d27f35d99b7579c10d8
     # via
+    #   fastapi
     #   pydantic
     #   pydantic-settings
 tzdata==2026.6 \
@@ -795,6 +816,9 @@ uuid-utils==0.19.0 \
     # via
     #   langchain-core
     #   langsmith
+uvicorn==0.54.0 \
+    --hash=sha256:018169cf9de895fe4f55e0479cdf3a69d5ef0294d3e00e04d45ae3b7f6143386
+    # via -r requirements.in
 websockets==17.4 \
     --hash=sha256:5b146a8b74564bdcd173d54790d31d1e0367a5d2b3ddfc01e58a01684bb1e8a5 \
     --hash=sha256:b232920e72f5395b602cef8b1d0ad06843e8976def2f22594b0ed9b8535e993a \

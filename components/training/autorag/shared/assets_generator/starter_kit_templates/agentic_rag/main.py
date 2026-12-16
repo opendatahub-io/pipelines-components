@@ -73,8 +73,10 @@ class HealthResponse(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     global RAG
-    RAG = create_rag()
+    config = AgentConfig.from_env()
+    RAG = create_rag(config=config)
     app.state.rag = RAG
+    app.state.model_mode = config.model_mode
     yield
     RAG = None
     app.state.rag = None
@@ -125,6 +127,10 @@ async def _invoke_with_retry(messages: list[dict[str, str]]) -> dict[str, Any]:
     tags=["Responses"],
 )
 async def responses(request: ResponsesRequest):
+    if RAG is None:
+        raise HTTPException(status_code=503, detail="Agent not initialized")
+    if app.state.model_mode == "direct" and request.model is not None and request.model != RAG.foundation_model.model_id:
+        raise HTTPException(status_code=400, detail="The requested model does not match the configured direct model.")
     if isinstance(request.input, str):
         messages = [{"role": "user", "content": request.input}]
     else:
@@ -136,9 +142,12 @@ async def responses(request: ResponsesRequest):
     try:
         result = await _invoke_with_retry(messages)
     except _RETRYABLE_EXCEPTIONS as exc:
-        logger.exception("RAG invocation failed", exc_info=exc)
+        logger.error("RAG invocation failed: %s", type(exc).__name__)
         result = {"content": _GRACEFUL_ERROR_MESSAGE, "context": []}
     except Exception as exc:
+        if app.state.model_mode == "direct":
+            logger.error("Direct RAG invocation failed: %s", type(exc).__name__)
+            raise HTTPException(status_code=500, detail="Direct RAG inference failed.") from None
         raise HTTPException(status_code=500, detail=f"Error processing request: {exc}") from exc
 
     response_id = _make_response_id()

@@ -37,6 +37,7 @@ def autogluon_timeseries_models_training(
     train_data_secret_name: str = "",
     train_data_bucket_name: str = "",
     train_data_file_key: str = "",
+    freq: str = "",
 ) -> NamedTuple(
     "outputs",
     top_models=List[str],
@@ -61,6 +62,9 @@ def autogluon_timeseries_models_training(
         target: Name of the target column to forecast.
         id_column: Name of the column identifying each time series (item_id).
         timestamp_column: Name of the timestamp/datetime column.
+        freq: Optional pandas frequency (e.g. "D"). Empty uses AutoGluon's inference for regular data
+            or infers a shared grid from gaps in the full training data. A grid inferred from gaps
+            must preserve observed timestamps; other frequencies allow AutoGluon resampling.
         train_data_path: Path to the selection training Parquet file.
         test_data: Test dataset artifact for evaluation.
         top_n: Number of top models to select for full refit.
@@ -122,6 +126,12 @@ def autogluon_timeseries_models_training(
     )
     from kfp_components.components.training.automl.shared.back_testing_charts import (
         notebook_backtest_charts_source,
+    )
+    from kfp_components.components.training.automl.shared.timeseries_frequency import (
+        MAX_GAP_EXPANSION,
+        infer_frequency_from_gaps,
+        validate_frequency_expansion,
+        validate_frequency_grid,
     )
     from kfp_components.components.training.automl.shared.timeseries_notebook_utils import (
         build_predict_sample_artifact,
@@ -207,29 +217,28 @@ def autogluon_timeseries_models_training(
             raise TypeError("split_config must be a dictionary or None.")
         sampling_config = sampling_config or {}
         split_config = split_config or {}
+        if not isinstance(freq, str):
+            raise ValueError("freq must be a string.")
+        effective_freq = freq.strip() or None
+        if effective_freq is not None:
+            try:
+                offset = pd.tseries.frequencies.to_offset(effective_freq)
+                if offset.n <= 0:
+                    raise ValueError("Frequency must be positive.")
+                effective_freq = offset.freqstr
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"freq {freq!r} is not a valid positive pandas frequency.") from exc
         time_limit = PRESET_TIME_LIMITS[preset]
 
-        train_df = pd.read_parquet(train_data_path)
-        test_df = pd.read_parquet(test_data.path)
-        logger.info("Loaded train=%s test=%s rows", len(train_df), len(test_df))
-        # Parquet round-trips the loader's datetime64 dtype directly, but normalize anyway:
-        # TimeSeriesDataFrame.from_data_frame requires tz-naive datetime64, and this guards
-        # against a tz-aware timestamp column reaching this component by any other path.
-        # utc=True handles both tz-naive and tz-aware (e.g. ISO 8601 with Z suffix) values;
-        # tz_localize(None) then strips tz info to produce tz-naive datetime64[ns].
-        train_df[timestamp_column] = pd.to_datetime(train_df[timestamp_column], utc=True).dt.tz_localize(None)
-        test_df[timestamp_column] = pd.to_datetime(test_df[timestamp_column], utc=True).dt.tz_localize(None)
+        def load_timeseries(path, **read_options):
+            data = pd.read_parquet(path, **read_options)
+            # The loader writes naive timestamps. Also normalize tz-aware Parquet
+            # supplied by direct callers to the naive UTC timestamps AutoGluon needs.
+            data[timestamp_column] = pd.to_datetime(data[timestamp_column], utc=True).dt.tz_localize(None)
+            return TimeSeriesDataFrame.from_data_frame(data, id_column=id_column, timestamp_column=timestamp_column)
 
-        train_ts = TimeSeriesDataFrame.from_data_frame(
-            train_df,
-            id_column=id_column,
-            timestamp_column=timestamp_column,
-        )
-        test_ts = TimeSeriesDataFrame.from_data_frame(
-            test_df,
-            id_column=id_column,
-            timestamp_column=timestamp_column,
-        )
+        train_ts = load_timeseries(train_data_path)
+        test_ts = load_timeseries(test_data.path)
         logger.info(
             "Train TimeSeriesDataFrame: %s rows, %s items; test: %s rows, %s items",
             len(train_ts),
@@ -238,11 +247,83 @@ def autogluon_timeseries_models_training(
             test_ts.num_items,
         )
 
+        def load_training_timestamps(selection_data):
+            # Only the cadence is needed before selection. Read features once, at refit.
+            extra_keys = load_timeseries(extra_train_data_path, columns=[id_column, timestamp_column])
+            return TimeSeriesDataFrame(pd.concat([selection_data.iloc[:, :0], extra_keys]))
+
+        def infer_training_frequency(data):
+            try:
+                return data.infer_frequency(num_items=None, raise_if_irregular=True), "inferred"
+            except ValueError:
+                gap_freq = infer_frequency_from_gaps(data)
+                logger.warning(
+                    "Strict frequency inference failed; inferred freq=%r from timestamp gaps. "
+                    "Set freq explicitly to override this heuristic.",
+                    gap_freq,
+                )
+                return gap_freq, "gaps"
+
+        def resample(data, value, name):
+            started = time.perf_counter()
+            result = data.convert_frequency(value)
+            logger.info(
+                "Resampled %s to freq=%r: %s -> %s rows in %.3f seconds",
+                name,
+                value,
+                len(data),
+                len(result),
+                time.perf_counter() - started,
+            )
+            return result
+
+        def prepare_holdout(data, value, source):
+            # Match AutoGluon: resampling an already regular index can shift its timestamps.
+            if data.infer_frequency(num_items=None) != value:
+                if source == "gaps":
+                    validate_frequency_grid(data, value, name="test data")
+                else:
+                    validate_frequency_expansion(data, value, name="test data")
+                data = resample(data, value, "test data")
+            required_periods = prediction_length + 1
+            for item_id, periods in data.num_timesteps_per_item().items():
+                if periods < required_periods:
+                    raise ValueError(
+                        f"Series {item_id!r} in test data has {periods} periods at frequency {value!r}; "
+                        f"requires at least {required_periods} periods (prediction_length={prediction_length} "
+                        "plus one history period)."
+                    )
+            return data
+
         # Create predictor path in workspace
         predictor_path = Path(workspace_path) / "timeseries_predictor"
 
+        status.record("model_selection", "started")
+        train_keys = load_training_timestamps(train_ts)
+        frequency_source = "explicit"
+        if effective_freq is None:
+            effective_freq, frequency_source = infer_training_frequency(train_keys)
+        elif train_keys.infer_frequency(num_items=None) != effective_freq:
+            validate_frequency_expansion(train_keys, effective_freq, name="full training data")
+        del train_keys
+
+        if train_ts.infer_frequency(num_items=None) != effective_freq:
+            if frequency_source == "gaps":
+                validate_frequency_grid(train_ts, effective_freq, name="selection training data")
+            else:
+                validate_frequency_expansion(train_ts, effective_freq, name="selection training data")
+
+        status.record(
+            "model_selection",
+            "started",
+            message={"level": "info", "text": f"Using frequency {effective_freq!r} (source: {frequency_source})."},
+            metrics={"freq": effective_freq, "frequency_source": frequency_source},
+        )
+        test_ts = prepare_holdout(test_ts, effective_freq, frequency_source)
+
         # Create TimeSeriesPredictor
         predictor = TimeSeriesPredictor(
+            freq=effective_freq,
             prediction_length=prediction_length,
             target=target,
             eval_metric=eval_metric,
@@ -257,7 +338,6 @@ def autogluon_timeseries_models_training(
             time_limit,
             prediction_length,
         )
-        status.record("model_selection", "started")
         # Accumulates only the model-fitting call durations (selection fit + refit loop) for the
         # parent metric, excluding leaderboard, evaluation, notebook and logging overhead.
         total_fit_time_seconds = 0.0
@@ -312,6 +392,8 @@ def autogluon_timeseries_models_training(
         # Create model config
         model_config = {
             "prediction_length": prediction_length,
+            "freq": effective_freq,
+            "frequency_source": frequency_source,
             "eval_metric": eval_metric,
             "target": target,
             "id_column": id_column,
@@ -323,15 +405,6 @@ def autogluon_timeseries_models_training(
             "known_covariates_names": known_covariates_names or [],
             "num_models_trained": len(leaderboard),
         }
-
-        # Stage 2: Full refit of selected models on full train data (selection + extra).
-        selection_ts_df = train_ts
-        extra_train_ts_df = TimeSeriesDataFrame.from_path(
-            path=extra_train_data_path,
-            id_column=id_column,
-            timestamp_column=timestamp_column,
-        )
-        full_train_ts_df = TimeSeriesDataFrame(pd.concat([selection_ts_df, extra_train_ts_df], axis=0))
 
         sample_row_list = json.loads(sample_rows or "[]")
         if not isinstance(sample_row_list, list):
@@ -352,6 +425,12 @@ def autogluon_timeseries_models_training(
         failed_models = []
 
         status.record("refit_and_evaluate", "started")
+
+        extra_train_ts_df = load_timeseries(extra_train_data_path)
+        full_train_ts_df = TimeSeriesDataFrame(pd.concat([train_ts, extra_train_ts_df], axis=0))
+        del extra_train_ts_df, train_ts
+        if not full_train_ts_df.index.is_monotonic_increasing:
+            full_train_ts_df = full_train_ts_df.sort_index()
 
         def replace_placeholder_in_notebook(notebook, replacements):
             for cell in notebook.get("cells", []):
@@ -436,6 +515,16 @@ def autogluon_timeseries_models_training(
 
         ts_inference_block = _build_timeseries_inference_block()
 
+        # Reuse the converted panel across all refits and backtest windows.
+        if frequency_source == "gaps":
+            validate_frequency_expansion(
+                full_train_ts_df, effective_freq, name="full training data", max_expansion=MAX_GAP_EXPANSION
+            )
+            full_train_ts_df = resample(full_train_ts_df, effective_freq, "full training data")
+        elif frequency_source == "explicit" and full_train_ts_df.infer_frequency(num_items=None) != effective_freq:
+            validate_frequency_expansion(full_train_ts_df, effective_freq, name="full training data")
+            full_train_ts_df = resample(full_train_ts_df, effective_freq, "full training data")
+
         # Open the MLflow parent run around the refit loop so each model is logged as a
         # nested child run the moment it finishes (incremental updates). TimeSeriesPredictor
         # has no callback API, so there is no live per-candidate streaming during fit().
@@ -488,6 +577,7 @@ def autogluon_timeseries_models_training(
                         train_data=full_train_ts_df,
                         path=Path(workspace_path) / "timeseries_refit",
                         predictor_kwargs={
+                            "freq": effective_freq,
                             "prediction_length": prediction_length,
                             "target": target,
                             "eval_metric": eval_metric,
@@ -647,6 +737,8 @@ def autogluon_timeseries_models_training(
                 "refit_and_evaluate",
                 "completed",
                 metrics={
+                    "freq": effective_freq,
+                    "frequency_source": frequency_source,
                     "model_count": len(model_names_full),
                     "eval_metric": eval_metric,
                     "refit_base_models": list(refit_plan.fitted),
@@ -758,6 +850,7 @@ def autogluon_timeseries_models_training(
                     top_n=top_n,
                     eval_metric=eval_metric,
                     preset=preset,
+                    freq=freq,
                 )
                 write_experiment_notebook(
                     output_dir=Path(experiment_notebook.path),

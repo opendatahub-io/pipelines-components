@@ -17,6 +17,16 @@ def test_all_resources_are_installed():
     expected = json.loads((Path(__file__).parent / "test_data/resource-manifest.json").read_text())
     for relative in expected:
         assert resources.joinpath(relative).is_file(), relative
+    for name in (
+        "openshell/__init__.py",
+        "openshell/cli.py",
+        "openshell/core/__init__.py",
+        "openshell/core/cluster.py",
+        "openshell/core/config.py",
+        "openshell/core/log.py",
+        "openshell/core/sandbox.py",
+    ):
+        assert resources.joinpath("starter_kit_templates", "agentic_rag", name).is_file()
     files = distribution("kfp-components").files
     assert not any(str(path).startswith("agentic_rag/") for path in files)
     assert not any(

@@ -125,11 +125,11 @@ class TestSearchSpacePreparationUnitTests:
         m.build.assert_called_once_with(search_space)
         report.save_json.assert_called_once_with(str(tmp_path / "report.json"))
 
-    def test_embedding_and_generation_models_are_required(self):
-        """embedding_models and generation_models have no default: KFP marks them required inputs."""
+    def test_embedding_and_generation_models_default_to_none(self):
+        """The model lists are required only for MaaS runs."""
         sig = inspect.signature(search_space_preparation.python_func)
-        assert sig.parameters["embedding_models"].default is inspect.Parameter.empty
-        assert sig.parameters["generation_models"].default is inspect.Parameter.empty
+        assert sig.parameters["embedding_models"].default is None
+        assert sig.parameters["generation_models"].default is None
 
     @mock.patch.dict("os.environ", MOCKED_ENV_VARIABLES, clear=True)
     def test_empty_model_list_raises_value_error(self, tmp_path):

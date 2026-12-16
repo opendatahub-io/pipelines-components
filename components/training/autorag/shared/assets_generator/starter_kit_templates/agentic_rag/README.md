@@ -1,7 +1,8 @@
 # Agentic RAG Starter Kit: `__PATTERN_NAME__`
 
 This project was generated from an optimized RAG pattern. Before deploying the
-application, make sure MaaS and the selected vector database are reachable.
+application, make sure the selected models and vector database are reachable.
+The generated model mode is `__MODEL_MODE__`.
 
 The indexed production collection is an input to this starter kit. Do not run
 `make load-docs` against it. Re-indexing belongs to the separate document
@@ -11,7 +12,67 @@ The application exposes `POST /v1/responses` and `GET /health`. The agent can
 call `rewrite_query` to refine a search, call `retriever` to fetch documents,
 and answer using the evidence found.
 
-## OpenShell deployment
+## Deploy on OpenShift (default)
+
+`make build-native` builds the kit image on the cluster; `make deploy-native`
+runs it as a Deployment, Service, and Route (no OpenShell gateway, no local
+container tooling).
+
+### Requirements
+
+- `oc` logged in with permissions to create Roles and RoleBindings in the
+  target namespace (the standard `edit` role cannot manage RBAC; `admin`
+  is sufficient).
+- The Secrets named in `agent_config.json` in that namespace, with the
+  serving key names (`MAAS_BASE_URL`/`MAAS_API_KEY`,
+  `MILVUS_*`/`PGVECTOR_*`/`NEO4J_*`).
+
+### Build, deploy, and verify
+
+The application name and namespace resolve like the OpenShell path (see
+[Deployment inputs](#deployment-inputs)).
+
+```bash
+make build-native
+make deploy-native
+```
+
+```bash
+TOKEN=$(oc create token <app-name>-caller -n <namespace> --duration=1h)
+ROUTE=$(oc get route <app-name> -n <namespace> -o jsonpath='{.spec.host}')
+
+curl -sf "https://$ROUTE/v1/responses" \
+  -H "X-Api-Key: $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"input": "What is AutoRAG?"}'
+```
+
+If `/v1/responses` returns 401 for a valid token, a cluster administrator
+must grant the shared `autorag-agent` ServiceAccount `system:auth-delegator`
+(once per namespace):
+
+```bash
+oc adm policy add-cluster-role-to-user system:auth-delegator -z autorag-agent -n <namespace>
+```
+
+Pass `IMAGE=<image>` to `make deploy-native` to deploy another image.
+
+### Undeploy
+
+```bash
+make undeploy-native
+```
+
+Undeploying removes only this application's resources. The shared
+`autorag-agent` ServiceAccount, Role, and RoleBinding stay in the namespace so
+other applications keep working; remove them manually once the last
+application is gone:
+
+```bash
+oc process -f native/shared-rbac.yaml -p NS=<namespace> | oc delete -n <namespace> -f -
+```
+
+## OpenShell deployment (optional)
 
 ### Prerequisites
 
@@ -26,19 +87,20 @@ and answer using the evidence found.
   - Cluster-wide read access to `ingresses.config/cluster`.
   - Access to the cluster OpenShell gateway through its registered mTLS
     certificates.
-- An OpenShell gateway installed on the cluster by an administrator (one-time
+- An OpenShell gateway installed on the cluster by an administrator(one-time
   cluster prerequisite, not part of this starter kit).
-- The `openshell` CLI installed and available on `PATH`. The gateway registration and
+- A compatible `openshell` CLI on `PATH`. The gateway registration and
   mTLS client certificates live in `~/.config/openshell` (`OPENSHELL_CLI_STATE`).
 - `podman` installed locally for `make build-openshell`.
 - `uv` installed locally to update the dependency lockfile.
-- `python3` and `curl` installed locally for image discovery and API CA checks.
-- An OpenShift AI MaaS deployment exposing chat and embedding models, together
-  with credentials. The chat model must support tool calling so the agent can
-  invoke the retriever.
+- `python3` for the deployment CLI, `curl` for API CA checks, and `uv` for local
+  runs and lockfile verification.
+- MaaS or the two direct model Secrets referenced in `values.yaml`. The chat
+  model must support tool calling for agentic RAG. Direct Secrets define
+  `OPENAI_BASE_URL`, `OPENAI_MODEL`, and optional `OPENAI_API_KEY`.
 - A reachable Milvus, PostgreSQL/pgvector, or Neo4j instance and credentials,
   provided through the Kubernetes secrets referenced by `values.yaml`
-  (`maas_secret_name` and `db_secret_name`).
+  (`db_secret_name`).
   - For Milvus, provide `MILVUS_URI` and optionally `MILVUS_TOKEN` and
     `MILVUS_CA_CERT` for TLS.
   - For pgvector, provide `PGVECTOR_HOST` and optionally `PGVECTOR_PORT`,
@@ -57,7 +119,8 @@ the Containerfile `BASE_IMAGE` default.
 
 ### Deployment inputs
 
-Deployment settings live under `deployment:` in `values.yaml`.
+Deployment settings live under `deployment:` in `values.yaml`; name and
+namespace apply to both paths, the rest only to `make deploy-openshell`.
 
 | Input | values.yaml key | Environment | Default |
 | --- | --- | --- | --- |
@@ -77,7 +140,7 @@ stays an environment-only setting (`OPENSHELL_NAMESPACE`, default `openshell`).
 Run the following commands from the starter-kit root directory:
 
 ```bash
-uv lock
+uv lock --check
 make build-openshell
 make refresh-certs
 make deploy-openshell
@@ -104,6 +167,8 @@ downstream RHOAI CLI; an upstream 0.0.99 gateway needs migration by its administ
 
 `make deploy-openshell` creates and configures the sandbox, starts the agent,
 and exposes it through an OpenShift route.
+It also annotates the Sandbox with `opendatahub.io/agent-framework=langchain`
+so Agent Ops reports the agent framework.
 It checks gateway connectivity before replacing an existing sandbox. The generated
 agent startup enables a local CONNECT proxy for Milvus gRPC and native database
 connections under OpenShell's egress policies.
@@ -111,6 +176,10 @@ connections under OpenShell's egress policies.
 To remove the sandbox and the agent route, run `make undeploy-openshell`. The
 cluster gateway, the images, and the other cluster prerequisites are left
 untouched.
+
+For private model CAs in OpenShell, set `OPENSHELL_MODEL_CA_BUNDLE` to a local
+PEM bundle before deploying. The sandbox permits the model host and port pairs
+from the selected connections.
 
 The generated `agent_config.json` stays in the starter kit and is injected into
 the sandbox during deployment. You can edit values such as `temperature` or

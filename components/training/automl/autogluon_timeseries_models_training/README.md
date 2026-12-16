@@ -43,6 +43,7 @@ Refit outputs for all selected models are written under one ``models_artifact``,
 | `train_data_secret_name` | `str` | `""` | Kubernetes secret name for S3 credentials used by the pipeline. |
 | `train_data_bucket_name` | `str` | `""` | S3 bucket containing the training dataset. |
 | `train_data_file_key` | `str` | `""` | S3 object key for the training dataset. |
+| `freq` | `str` | `""` | Optional pandas frequency (e.g. "D"). Empty uses AutoGluon's inference for regular data or infers a shared grid from gaps in the full training data. A grid inferred from gaps must preserve observed timestamps; other frequencies allow AutoGluon resampling. |
 
 ## Outputs 📤
 
@@ -120,7 +121,7 @@ def example_pipeline(
   - timeseries
   - automl
   - model-selection
-- **Last Verified**: 2026-11-18 00:00:00+00:00
+- **Last Verified**: 2026-12-02 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:
