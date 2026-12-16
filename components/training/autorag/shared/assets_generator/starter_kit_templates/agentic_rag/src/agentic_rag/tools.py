@@ -94,6 +94,7 @@ def validate_collection_override(config: AgentConfig, collection_name: str) -> N
                     " JOIN pg_class c ON a.attrelid = c.oid"
                     " WHERE c.relname = $1 AND a.attname = 'embedding'",
                     collection_name,
+                    timeout=5,
                 )
                 return row is not None, row["dim"] if row and row["dim"] > 0 else None
             finally:
