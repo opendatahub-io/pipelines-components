@@ -379,22 +379,29 @@ def test_direct_model_branches_and_stage_map(tmp_path):
     assert "oneof-2" in str(
         direct_tasks["rag-templates-optimization-2"]["inputs"]["artifacts"]["search_space_mps_report"]
     )
-    for mode, branch_ids in (
-        ("maas", ("comp-condition-2", "comp-condition-5", "comp-condition-8")),
-        ("direct", ("comp-condition-3", "comp-condition-6", "comp-condition-9")),
+    for mode, gpu_acceleration, branch_ids in (
+        ("maas", False, ("comp-condition-2", "comp-condition-5", "comp-condition-8")),
+        ("maas", True, ("comp-condition-2", "comp-condition-6", "comp-condition-8")),
+        ("direct", False, ("comp-condition-3", "comp-condition-5", "comp-condition-9")),
+        ("direct", True, ("comp-condition-3", "comp-condition-6", "comp-condition-9")),
     ):
-        artifact = Artifact(uri=str(tmp_path / mode))
+        artifact = Artifact(uri=str(tmp_path / f"{mode}-{gpu_acceleration}"))
         publish_component_stage_map.python_func(
             pipeline_id="documents-rag-optimization-pipeline",
             run_id="test",
             component_stage_map=artifact,
             model_mode=mode,
+            gpu_acceleration=gpu_acceleration,
         )
         stage_map = json.loads((Path(artifact.path) / "component_stage_map.json").read_text())
         expected_tasks = {"documents-discovery"}
         for branch_id in branch_ids:
-            expected_tasks.update(
-                "text-extraction" if task == "text-extraction-2" else task
-                for task in spec["components"][branch_id]["dag"]["tasks"]
-            )
+            expected_tasks.update(spec["components"][branch_id]["dag"]["tasks"])
         assert {component["task_id"] for component in stage_map["components"]} == expected_tasks
+        extraction_task = next(
+            component["task_id"] for component in stage_map["components"] if component["id"] == "text_extraction"
+        )
+        if gpu_acceleration:
+            assert extraction_task == "text-extraction-2"
+        else:
+            assert extraction_task == "text-extraction"
