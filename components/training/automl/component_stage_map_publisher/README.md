@@ -67,6 +67,11 @@ component_stage_map/
 
 Templates live under ``components/training/automl/shared/run_status_templates/pipelines/``. Dashboards should treat this artifact as the **expected** component-to-stage-to-step map; live progress comes from each component's ``component_status`` artifact.
 
+To embed a JSON template at compile time, pass it to `dsl.component` through `embedded_artifact_path`.
+The embedded template's `pipeline_id` must match the publisher input.
+The publisher copies any `mlflow` block from the template as provided. If the template omits that block, the publisher builds it from the platform's `KFP_MLFLOW_CONFIG`.
+The AutoMM template uses `tracking_enabled: false` so the stage map reflects that AutoMM runs do not track metrics in MLflow.
+
 #### Dashboard join keys
 
 | Layer | Naming | Notes |
