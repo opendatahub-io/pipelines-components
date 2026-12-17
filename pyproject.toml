@@ -25,19 +25,13 @@ test = [
     "docker",
     "docstring-parser",
     "jinja2",
-    "matplotlib",
     "packaging",
-    "pandas",
-    "pillow",
     "pip",
-    "protobuf>=6.33.6",  # Required by TensorBoard's generated protobuf code.
     "pyyaml",
     "pytest",
     "pytest-cov",
     "pytest-timeout",
-    "scikit-learn",
     "setuptools",
-    "tensorboard",
     # Component-specific SDK deps required for python_func() tests.
     # KFP SubprocessRunner cannot auto-install these because it does not
     # support Input[Dataset] artifacts (see: https://github.com/kubeflow/pipelines/issues/13061).
@@ -47,6 +41,13 @@ test = [
     # Required for pipeline validation (validate_examples, validate_base_images)
     "kfp-kubernetes",
     "jsonschema",
+    # AutoML tests dependencies
+    "matplotlib",
+    "pandas",
+    "pillow",
+    "protobuf>=6.33.6",  # Required by TensorBoard's generated protobuf code.
+    "scikit-learn",
+    "tensorboard",
 ]
 # Local development (extends test with additional tools)
 dev = ["kfp-components[lint]", "kfp-components[test]"]
