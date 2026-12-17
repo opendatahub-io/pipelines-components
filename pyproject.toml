@@ -26,11 +26,13 @@ test = [
     "docstring-parser",
     "jinja2",
     "packaging",
+    "pandas",
     "pip",
     "pyyaml",
     "pytest",
     "pytest-cov",
     "pytest-timeout",
+    "scikit-learn",
     "setuptools",
     # Component-specific SDK deps required for python_func() tests.
     # KFP SubprocessRunner cannot auto-install these because it does not

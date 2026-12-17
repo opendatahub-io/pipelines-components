@@ -2,14 +2,12 @@
 
 import json
 
+import pandas as pd
 import pytest
 from kfp_components.components.training.automl.shared.classification_curves import (
     _serialize_curve_thresholds,
     build_curves_json,
 )
-
-pd = pytest.importorskip("pandas")
-pytest.importorskip("sklearn.metrics")
 
 
 @pytest.mark.parametrize(
