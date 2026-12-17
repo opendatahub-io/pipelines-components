@@ -20,6 +20,10 @@ CHECKPOINT_LICENSES = {
 }
 
 
+class FakeTensor:
+    """Expose the tensor type that SciPy checks when torch is loaded."""
+
+
 @pytest.mark.parametrize(
     ("pipeline_server", "expected_host"),
     [
@@ -73,8 +77,8 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     tmp_path, monkeypatch, fail_mobilenet, fail_holdout, checkpoint_mode
 ):
     """Rank on selection before scoring holdout, while retaining successful predictors."""
-    pd = pytest.importorskip("pandas")
-    pytest.importorskip("sklearn.metrics")
+    import pandas as pd
+
     calls = []
     checkpoint_root = tmp_path / "checkpoints"
     if checkpoint_mode:
@@ -149,7 +153,7 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     automm.MultiModalPredictor = Predictor
     monkeypatch.setitem(sys.modules, "autogluon", ModuleType("autogluon"))
     monkeypatch.setitem(sys.modules, "autogluon.multimodal", automm)
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.10.0"))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.10.0", Tensor=FakeTensor))
     monkeypatch.setattr(importlib.metadata, "version", {"autogluon.multimodal": "1.6.3", "timm": "1.0.3"}.__getitem__)
 
     split_path = tmp_path / "splits.json"
@@ -324,10 +328,6 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     tmp_path, monkeypatch, eval_metric, winner, ranking_label
 ):
     """Train on numeric targets and publish regression scores, metadata, and a reusable notebook."""
-    pytest.importorskip("pandas")
-    pytest.importorskip("sklearn.metrics")
-    pytest.importorskip("tensorboard")
-    pytest.importorskip("matplotlib")
     from matplotlib.axes import Axes
     from tensorboard.compat.proto.event_pb2 import Event
     from tensorboard.compat.proto.summary_pb2 import Summary
@@ -386,7 +386,7 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     automm.MultiModalPredictor = Predictor
     monkeypatch.setitem(sys.modules, "autogluon", ModuleType("autogluon"))
     monkeypatch.setitem(sys.modules, "autogluon.multimodal", automm)
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.10.0"))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.10.0", Tensor=FakeTensor))
     monkeypatch.setattr(importlib.metadata, "version", {"autogluon.multimodal": "1.6.3", "timm": "1.0.3"}.__getitem__)
 
     split_path = tmp_path / "splits.json"
