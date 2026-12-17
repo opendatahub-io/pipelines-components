@@ -32,12 +32,13 @@ class SSLError(BotoCoreError):
 @pytest.fixture
 def s3(monkeypatch):
     """Serve small PNGs and a manifest from a simulated S3 client."""
-    image = pytest.importorskip("PIL.Image")
+    from PIL import Image
+
     files = {}
     lines = ["image_key,category"]
     for i in range(8):
         body = io.BytesIO()
-        image.new("RGB", (8, 8), (i * 30, 0, 0)).save(body, format="PNG")
+        Image.new("RGB", (8, 8), (i * 30, 0, 0)).save(body, format="PNG")
         files[f"products/images/{i}.png"] = body.getvalue()
         lines.append(f"images/{i}.png,{'bag' if i < 4 else 'shoe'}")
     files["products/images/copy.png"] = files["products/images/0.png"]
@@ -106,6 +107,8 @@ def test_splits_are_reproducible_and_deduplicate_image_content(tmp_path, s3):
 
 def test_regression_splits_numeric_targets_and_accepts_new_holdout_values(tmp_path, s3):
     """Keep finite floats through deterministic splits and allow unseen holdout targets."""
+    from PIL import Image
+
     files, _ = s3
     rows = [f"images/{i}.png,{i - 0.5}" for i in range(8)]
     files["products/train.csv"] = ("image_key,category\n" + "\n".join([*rows, "images/copy.png,-5e-1"])).encode()
@@ -119,9 +122,8 @@ def test_regression_splits_numeric_targets_and_accepts_new_holdout_values(tmp_pa
     assert all(isinstance(row["label"], float) for row in all_rows)
     assert {row["label"] for row in all_rows} == {i - 0.5 for i in range(8)}
 
-    image = pytest.importorskip("PIL.Image")
     buffer = io.BytesIO()
-    image.new("RGB", (8, 8), (0, 0, 255)).save(buffer, format="PNG")
+    Image.new("RGB", (8, 8), (0, 0, 255)).save(buffer, format="PNG")
     files["external/image.png"] = buffer.getvalue()
     files["external/test.csv"] = b"image_key,category\nimage.png,19.5\n"
     external, _ = run_loader(
@@ -147,13 +149,14 @@ def test_regression_rejects_invalid_targets_before_reading_images(tmp_path, s3, 
 @pytest.mark.parametrize("overlap", [False, True])
 def test_external_holdout_is_independent(tmp_path, s3, overlap):
     """Use the external manifest for holdout and reject byte-identical training images."""
+    from PIL import Image
+
     files, client = s3
     internal, _ = run_loader(tmp_path / "internal")
-    image = pytest.importorskip("PIL.Image")
     files["external/test.csv"] = b"image_key,category\nimages/bag.png,bag\nimages/shoe.png,shoe\n"
     for label, color in (("bag", (0, 255, 0)), ("shoe", (0, 0, 255))):
         buffer = io.BytesIO()
-        image.new("RGB", (8, 8), color).save(buffer, format="PNG")
+        Image.new("RGB", (8, 8), color).save(buffer, format="PNG")
         files[f"external/images/{label}.png"] = buffer.getvalue()
     if overlap:
         files["external/images/bag.png"] = files["products/images/0.png"]

@@ -27,6 +27,7 @@ test = [
     "jinja2",
     "packaging",
     "pandas",
+    "pillow",
     "pip",
     "pyyaml",
     "pytest",
