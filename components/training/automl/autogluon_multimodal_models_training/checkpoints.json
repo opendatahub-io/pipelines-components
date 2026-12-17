@@ -1,0 +1,29 @@
+{
+  "mobilenetv3_small_100.lamb_in1k": {
+    "label": "MobileNetV3 Small",
+    "license": "Apache-2.0",
+    "revision": "76b303ec28c466e9df37f4745dfb7aef20ab87ae",
+    "sha256": {
+      "config.json": "07194b4b5f5140b0d1d1b80c49b6568b726c6e2f88858340cb7618061816b6e8",
+      "model.safetensors": "46d2c063b18125884c48937afa4c49e18128869e52e8db96df48bf0a4d7ff697"
+    }
+  },
+  "efficientnet_b0.ra_in1k": {
+    "label": "EfficientNet-B0",
+    "license": "Apache-2.0",
+    "revision": "1b5383e5f79cc0f7fc067e372f8f26a5fa73f26a",
+    "sha256": {
+      "config.json": "c8146deb938c28e0e895b1d2d437d204aa757cb76a5d53c76120e259fe4efe92",
+      "model.safetensors": "d569899762ea9b1384ee07f4af64805cf8caa1c55f9253ebb1080dc40e87a2cd"
+    }
+  },
+  "swin_tiny_patch4_window7_224.ms_in1k": {
+    "label": "Swin-Tiny",
+    "license": "MIT",
+    "revision": "4cc3a7275b50b53a7bec45f32c236ebe64227cff",
+    "sha256": {
+      "config.json": "9f5258c03dd50edd60c3a5d994ad6929e72d18fb3aa202a4cd670be8b8ec7642",
+      "model.safetensors": "fb01861f793143135fa0d6cd97b1631e4b33eaa3ee162bbea9e62de1c76ebac1"
+    }
+  }
+}

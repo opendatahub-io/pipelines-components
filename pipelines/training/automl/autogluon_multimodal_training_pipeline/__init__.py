@@ -1,0 +1,3 @@
+from .pipeline import autogluon_multimodal_training_pipeline, create_autogluon_multimodal_training_pipeline
+
+__all__ = ["autogluon_multimodal_training_pipeline", "create_autogluon_multimodal_training_pipeline"]

@@ -34,7 +34,7 @@ def publish_component_stage_map(
 ) -> None:
     """Publish the component-to-stage-to-step map for dashboard consumption.
 
-    Reads the static JSON template from the package (``run_status_templates/pipelines/``)
+    Reads the static JSON template from the package or the compiled component
     and publishes it as a KFP artifact. Dashboards use this map to show expected
     components, stages, and steps before pipeline execution begins.
 
@@ -58,10 +58,6 @@ def publish_component_stage_map(
     import os
     from datetime import UTC, datetime
     from pathlib import Path
-
-    from kfp_components.components.training.automl.shared.run_status import (
-        load_pipeline_run_status_manifest,
-    )
 
     def _build_mlflow_stage_map_block() -> dict:
         """Build the ``mlflow`` block from the platform-injected ``KFP_MLFLOW_CONFIG`` blob.
@@ -109,7 +105,17 @@ def publish_component_stage_map(
     if not isinstance(run_id, str) or not run_id.strip():
         raise ValueError("run_id must be a non-empty string")
 
-    stage_map = load_pipeline_run_status_manifest(pipeline_id)
+    embedded_template = globals().get("__KFP_EMBEDDED_ASSET_FILE")
+    if embedded_template:
+        stage_map = json.loads(Path(embedded_template).read_text(encoding="utf-8"))
+        if stage_map.get("pipeline_id") != pipeline_id:
+            raise ValueError("The embedded stage map does not match the requested pipeline_id.")
+    else:
+        from kfp_components.components.training.automl.shared.run_status import (
+            load_pipeline_run_status_manifest,
+        )
+
+        stage_map = load_pipeline_run_status_manifest(pipeline_id)
     # Legacy templates may include an empty initial_document shell; not part of the stage map.
     stage_map.pop("initial_document", None)
     if not stage_map.get("components"):
@@ -120,7 +126,8 @@ def publish_component_stage_map(
 
     stage_map["kfp_run_id"] = run_id
     stage_map["published_at"] = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-    stage_map["mlflow"] = _build_mlflow_stage_map_block()
+    if "mlflow" not in stage_map:
+        stage_map["mlflow"] = _build_mlflow_stage_map_block()
 
     output_path = Path(component_stage_map.path)
     output_path.mkdir(parents=True, exist_ok=True)

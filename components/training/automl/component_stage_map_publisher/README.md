@@ -6,7 +6,7 @@
 
 Publish the component-to-stage-to-step map for dashboard consumption.
 
-Reads the static JSON template from the package (``run_status_templates/pipelines/``) and publishes it as a KFP artifact. Dashboards use this map to show expected components, stages, and steps before pipeline execution begins.
+Reads the static JSON template from the package or the compiled component and publishes it as a KFP artifact. Dashboards use this map to show expected components, stages, and steps before pipeline execution begins.
 
 ## Inputs 📥
 
@@ -66,6 +66,11 @@ component_stage_map/
 | `published_at` | UTC ISO timestamp when the map was published. |
 
 Templates live under ``components/training/automl/shared/run_status_templates/pipelines/``. Dashboards should treat this artifact as the **expected** component-to-stage-to-step map; live progress comes from each component's ``component_status`` artifact.
+
+To embed a JSON template at compile time, pass it to `dsl.component` through `embedded_artifact_path`.
+The embedded template's `pipeline_id` must match the publisher input.
+The publisher copies any `mlflow` block from the template as provided. If the template omits that block, the publisher builds it from the platform's `KFP_MLFLOW_CONFIG`.
+The AutoMM template uses `tracking_enabled: false` so the stage map reflects that AutoMM runs do not track metrics in MLflow.
 
 #### Dashboard join keys
 

@@ -9,6 +9,7 @@ import pytest
 # Importable via the sys.path insertion in components/training/automl/conftest.py,
 # which replicates what KFP does at container runtime (adding the embedded
 # artifact directory to sys.path).
+from .. import leaderboard_utils
 from ..leaderboard_utils import _build_leaderboard_html, _build_leaderboard_table, _format_metric_value
 
 
@@ -208,3 +209,40 @@ class TestBuildLeaderboardHtml:
                 best_model_name="M",
                 num_models=1,
             )
+
+
+class TestBuildTrainingProgress:
+    """Tests for the training-step and elapsed-time views."""
+
+    def test_includes_both_chart_views(self):
+        """Request both views with the same score range and include both charts in the HTML."""
+        history = {"Model A": [{"step": 1, "elapsed_seconds": 10, "value": 0.75}]}
+        with mock.patch.object(
+            leaderboard_utils,
+            "_render_training_progress_chart",
+            side_effect=['<img alt="Step chart">', '<img alt="Time chart">'],
+        ) as render:
+            html = leaderboard_utils._build_training_progress(history, metric="accuracy", lower_is_better=False)
+
+        assert render.call_args_list == [
+            mock.call(history, metric="accuracy", by_step=True, upper=1),
+            mock.call(history, metric="accuracy", by_step=False, upper=1),
+        ]
+        assert '<figure class="training-progress-step"><img alt="Step chart">' in html
+        assert '<figure class="training-progress-time"><img alt="Time chart">' in html
+
+    def test_embeds_pngs_for_recorded_history(self):
+        """Render both chart images directly from recorded tuning measurements."""
+        pytest.importorskip("matplotlib")
+        history = {
+            "Model A": [
+                {"step": 1, "elapsed_seconds": 30, "value": 2.5},
+                {"step": 3, "elapsed_seconds": 120, "value": 1.5},
+            ],
+        }
+
+        html = leaderboard_utils._build_training_progress(history, metric="RMSE", lower_is_better=True)
+
+        assert html.count('src="data:image/png;base64,') == 2
+        assert 'alt="Tuning RMSE by training step. Final scores: Model A: 1.5."' in html
+        assert 'alt="Tuning RMSE by elapsed fit time (minutes). Final scores: Model A: 1.5."' in html
