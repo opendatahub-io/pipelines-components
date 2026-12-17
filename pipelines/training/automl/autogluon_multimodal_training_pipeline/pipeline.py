@@ -22,7 +22,7 @@ from kfp_components.components.training.automl.shared.user_test_data import (
     validate_s3_env_credentials,
 )
 
-PIPELINE_ID = "autogluon-multimodal-training-pipeline"
+PIPELINE_NAME = "autogluon-multimodal-training-pipeline"
 
 
 class MultimodalOutputs(NamedTuple):
@@ -49,7 +49,7 @@ def create_autogluon_multimodal_training_pipeline(
 
     loader_component = multimodal_image_data_loader
     trainer_component = autogluon_multimodal_models_training
-    stage_map_template = resolve_templates_dir() / "pipelines" / f"{PIPELINE_ID}.json"
+    stage_map_template = resolve_templates_dir() / "pipelines" / f"{PIPELINE_NAME}.json"
     stage_map_component = dsl.component(
         publish_component_stage_map.python_func,
         base_image=runtime_image or LOADER_BASE_IMAGE,
@@ -68,7 +68,7 @@ def create_autogluon_multimodal_training_pipeline(
         trainer_component = create_prebuilt_multimodal_training_component(runtime_image)
 
     @dsl.pipeline(
-        name=PIPELINE_ID,
+        name=PIPELINE_NAME,
         pipeline_config=dsl.PipelineConfig(
             workspace=dsl.WorkspaceConfig(
                 size="8Gi",
@@ -108,7 +108,7 @@ def create_autogluon_multimodal_training_pipeline(
         Returns:
             Models, leaderboard, notebooks, data quality, and stage map and status artifacts.
         """
-        stage_map = stage_map_component(pipeline_id=PIPELINE_ID, run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER)
+        stage_map = stage_map_component(pipeline_id=PIPELINE_NAME, run_id=dsl.PIPELINE_JOB_ID_PLACEHOLDER)
         stage_map.set_caching_options(False)
         stage_map.set_cpu_request("0.5").set_memory_request("512Mi").set_cpu_limit("1").set_memory_limit("1Gi")
 
