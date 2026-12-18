@@ -145,6 +145,7 @@ def rag_templates_optimization(
         maas_binding,
         validate_model_selection,
     )
+    from kfp_components.utils.consts import DEFAULT_AUTORAG_INFERENCE_IMAGE
 
     logging.basicConfig(level=logging.INFO)
     _logger = logging.getLogger("rag-templates-optimization")
@@ -261,6 +262,29 @@ def rag_templates_optimization(
             settings.setdefault("agentic", {})["enable_context_compression"] = True
             store_binding = settings["store_binding"]
             is_graph_pattern = store_binding["provider_type"] == "neo4j"
+            pattern_data["inference"] = {
+                "runtime_spec": {
+                    "framework": "langgraph",
+                    "protocol": "responses",
+                    "image": os.getenv("RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE") or DEFAULT_AUTORAG_INFERENCE_IMAGE,
+                    "connections": {
+                        "maas_secret_name": indexing_pipeline_params.get("maas_secret_name"),
+                        "db_secret_name": indexing_pipeline_params.get("db_secret_name"),
+                    },
+                    "config_map": {
+                        "data_key": "agent_config.json",
+                        "pattern_fields": [
+                            "template_id",
+                            "settings.store_binding",
+                            "settings.embedding",
+                            "settings.retrieval",
+                            "settings.generation",
+                            "settings.agentic",
+                            "inference.runtime_spec.connections",
+                        ],
+                    },
+                }
+            }
             pattern_data["indexing"] = {
                 "pipeline_spec": {
                     "pipeline_name": indexing_pipeline_params.get("pipeline_name", "documents-indexing-pipeline"),

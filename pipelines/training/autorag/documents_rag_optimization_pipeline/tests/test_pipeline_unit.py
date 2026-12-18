@@ -1,9 +1,14 @@
 """Unit tests for the documents_rag_optimization_pipeline pipeline."""
 
+import importlib
+import os
 import tempfile
 from pathlib import Path
+from unittest import mock
 
+import pytest
 from kfp import compiler
+from kfp_components.utils.consts import AUTORAG_INFERENCE_IMAGE
 from kfp_components.utils.pipeline_dag_tasks import (
     assert_compiled_pipeline_root_dag_task_ids,
     load_pipeline_spec_document,
@@ -211,8 +216,40 @@ class TestDocumentsRagOptimizationPipelineMlflow:
             container = spec["deploymentSpec"]["executors"]["exec-rag-templates-optimization"]["container"]
             env = {item["name"]: item["value"] for item in container["env"]}
             assert env["RELATED_IMAGE_ODH_AUTORAG_IMAGE"] == container["image"]
+            assert env["RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE"] == AUTORAG_INFERENCE_IMAGE
         finally:
             Path(tmp_path).unlink(missing_ok=True)
+
+    @pytest.mark.parametrize(
+        ("image", "expected_image"),
+        [
+            ("quay.io/example/odh-autorag-inference@sha256:test", "quay.io/example/odh-autorag-inference@sha256:test"),
+            ("", "quay.io/opendatahub/odh-autorag-inference:odh-stable"),
+        ],
+    )
+    def test_managed_inference_image_reaches_compiled_pipeline(self, tmp_path, image, expected_image):
+        """Recompilation embeds the injected image or the default for an empty value."""
+        environment_variable = "RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE"
+        pipeline_package = __package__.rsplit(".", 1)[0]
+        pipeline_module = importlib.import_module(f"{pipeline_package}.pipeline")
+        consts_module = importlib.import_module("kfp_components.utils.consts")
+
+        try:
+            with mock.patch.dict(os.environ, {environment_variable: image}):
+                importlib.reload(consts_module)
+                importlib.reload(pipeline_module)
+                package_path = tmp_path / "pipeline.yaml"
+                compiler.Compiler().compile(
+                    pipeline_func=pipeline_module.documents_rag_optimization_pipeline,
+                    package_path=str(package_path),
+                )
+                spec = load_pipeline_spec_document(package_path)
+                container = spec["deploymentSpec"]["executors"]["exec-rag-templates-optimization"]["container"]
+                env = {item["name"]: item["value"] for item in container["env"]}
+                assert env[environment_variable] == expected_image
+        finally:
+            importlib.reload(consts_module)
+            importlib.reload(pipeline_module)
 
 
 def test_provider_and_generic_secret_refs_reach_only_database_consumers(tmp_path):
