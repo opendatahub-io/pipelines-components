@@ -16,7 +16,6 @@ from unittest import mock
 
 import pytest
 
-from .. import component as component_module
 from ..component import rag_templates_optimization
 
 
@@ -498,9 +497,18 @@ class TestRagTemplatesOptimizationRun:
     """End-to-end orchestration: evaluator wiring, artifact generation, leaderboard."""
 
     @pytest.mark.parametrize("invalid_score", [float("nan"), float("inf"), float("-inf")])
+    @pytest.mark.parametrize(
+        ("inference_image", "expected_image"),
+        [
+            (None, "quay.io/opendatahub/odh-autorag-inference:odh-stable"),
+            ("quay.io/example/autorag-inference:test", "quay.io/example/autorag-inference:test"),
+        ],
+    )
     @mock.patch.dict("os.environ", MOCKED_ENV_VARIABLES, clear=True)
-    def test_nonfinite_scores_rank_last_and_do_not_select_starter_kit(self, tmp_path, invalid_score):
-        """Non-finite evaluations cannot outrank valid patterns in any exported output."""
+    def test_nonfinite_scores_rank_last_and_do_not_select_starter_kit(
+        self, tmp_path, invalid_score, inference_image, expected_image
+    ):
+        """Execute KFP's component code and verify exported ranks and inference images."""
         from kfp_components.components.training.autorag.shared.assets_generator.leaderboard import (
             build_leaderboard_html,
         )
@@ -517,16 +525,19 @@ class TestRagTemplatesOptimizationRun:
         starter_kit.path = str(tmp_path / "starter_kit" / "starter_kit.zip")
         starter_kit.uri = "gs://bucket/starter_kit"
         starter_kit.metadata = {}
-        inference_image = "quay.io/example/autorag-inference:test"
+        generated_namespace = {}
+        exec(rag_templates_optimization.component_spec.implementation.container.command[-1], generated_namespace)
 
         def reject_constant(value):
             raise ValueError(f"Non-standard JSON constant: {value}")
 
         with (
             mock.patch.dict("sys.modules", mocks.modules),
-            mock.patch.object(component_module, "AUTORAG_INFERENCE_IMAGE", inference_image),
+            mock.patch.dict(
+                "os.environ", {"RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE": inference_image} if inference_image else {}
+            ),
         ):
-            rag_templates_optimization.python_func(
+            generated_namespace["rag_templates_optimization"](
                 extracted_text=str(tmp_path / "extracted"),
                 test_data=str(tmp_path / "test_data.json"),
                 search_space_mps_report=search_space_path,
@@ -548,7 +559,7 @@ class TestRagTemplatesOptimizationRun:
             pattern_path = Path(rag_patterns.path) / pattern["name"] / "pattern.json"
             exported = json.loads(pattern_path.read_text(encoding="utf-8"), parse_constant=reject_constant)
             runtime_spec = exported["inference"]["runtime_spec"]
-            assert runtime_spec["image"] == inference_image
+            assert runtime_spec["image"] == expected_image
             assert runtime_spec["framework"] == "langgraph"
             assert runtime_spec["protocol"] == "responses"
             assert runtime_spec["connections"] == {

@@ -1,10 +1,7 @@
 from typing import Any, Optional
 
 from kfp import dsl
-from kfp_components.utils.consts import (  # pyright: ignore[reportMissingImports]
-    AUTORAG_IMAGE,
-    AUTORAG_INFERENCE_IMAGE,
-)
+from kfp_components.utils.consts import AUTORAG_IMAGE  # pyright: ignore[reportMissingImports]
 
 
 @dsl.component(
@@ -268,7 +265,10 @@ def rag_templates_optimization(
                 "runtime_spec": {
                     "framework": "langgraph",
                     "protocol": "responses",
-                    "image": AUTORAG_INFERENCE_IMAGE,
+                    "image": os.getenv(
+                        "RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE",
+                        "quay.io/opendatahub/odh-autorag-inference:odh-stable",
+                    ),
                     "connections": {
                         "maas_secret_name": indexing_pipeline_params.get("maas_secret_name"),
                         "db_secret_name": indexing_pipeline_params.get("db_secret_name"),
