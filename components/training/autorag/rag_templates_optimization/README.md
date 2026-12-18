@@ -10,6 +10,8 @@ Runs search-space construction, evaluator setup, and the optimization experiment
 
 Generated indexing specs forward ``settings.generation.language.code`` as ``ocr_lang`` so production extraction uses the optimization run's OCR language.
 
+Generated ``pattern.json`` indexing specs include ``gpu_acceleration`` and list it in ``overrides_allowed``. Use them with an indexing pipeline version whose signature supports ``gpu_acceleration``; older compiled pipelines and strict validators do not recognize the field.
+
 Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also included in artifact metadata. Ranking uses the emitted optimization mean before HTML formatting, which may already be rounded to four decimal places.
 
 ## Inputs 📥
@@ -38,6 +40,7 @@ Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also inc
 | `model_bindings` | `dsl.InputPath(dsl.Artifact)` | `None` | Endpoint URLs, Secret names, and candidate model IDs recorded by search-space preparation. Direct runs compare the mounted models against this artifact before restoring the search space. |
 | `embedding_model_secret_name` | `str` | `""` | Direct embedding Secret selected for the run. |
 | `generation_model_secret_name` | `str` | `""` | Direct generation Secret selected for the run. |
+| `gpu_acceleration` | `bool` | `False` | Whether optimization used GPU extraction. Saved as the default in each generated ``pattern.json`` indexing pipeline spec. |
 
 ## Usage Examples 🧪
 
@@ -106,7 +109,7 @@ def example_pipeline(
   - Kubeflow:
     - Name: Pipelines, Version: >=2.15.2
   - External Services:
-    - Name: ai4rag, Version: ~=0.28.0
+    - Name: ai4rag, Version: ~=0.28.1
     - Name: MaaS, Version: >=1.0.0
     - Name: Milvus, Version: >=2.0.0
     - Name: PGVector, Version: >=0.5.0
@@ -115,7 +118,7 @@ def example_pipeline(
   - autorag
   - optimization
   - rag-patterns
-- **Last Verified**: 2026-12-11 00:00:00+00:00
+- **Last Verified**: 2026-11-30 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:

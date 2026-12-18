@@ -31,6 +31,7 @@ def rag_templates_optimization(
     model_bindings: dsl.InputPath(dsl.Artifact) = None,
     embedding_model_secret_name: str = "",
     generation_model_secret_name: str = "",
+    gpu_acceleration: bool = False,
 ):
     """RAG Templates Optimization component.
 
@@ -41,6 +42,11 @@ def rag_templates_optimization(
 
     Generated indexing specs forward ``settings.generation.language.code`` as
     ``ocr_lang`` so production extraction uses the optimization run's OCR language.
+
+    Generated ``pattern.json`` indexing specs include ``gpu_acceleration`` and list
+    it in ``overrides_allowed``. Use them with an indexing pipeline version whose
+    signature supports ``gpu_acceleration``; older compiled pipelines and strict
+    validators do not recognize the field.
 
     Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also
     included in artifact metadata. Ranking uses the emitted optimization mean before HTML formatting,
@@ -87,6 +93,8 @@ def rag_templates_optimization(
         generation_model_secret_name: Direct generation Secret selected for the run.
         db_provider: DCH provider: postgres (PGVector), milvus, or neo4j. Omit only
             for legacy provider-prefixed secrets.
+        gpu_acceleration: Whether optimization used GPU extraction. Saved as the
+            default in each generated ``pattern.json`` indexing pipeline spec.
     MLflow logging:
         Tracking is server-configured, not parameter-driven: it activates only when the
         platform injects ``KFP_MLFLOW_CONFIG`` into the step (RHOAI supplies the
@@ -272,6 +280,7 @@ def rag_templates_optimization(
                         "input_data_keys": indexing_pipeline_params.get("input_data_keys"),
                         "batch_size": indexing_pipeline_params.get("batch_size"),
                         "preset": indexing_pipeline_params["preset"],
+                        "gpu_acceleration": indexing_pipeline_params["gpu_acceleration"],
                         "ocr_lang": (settings["generation"].get("language") or {}).get("code") or "",
                         "db_provider": indexing_pipeline_params["db_provider"],
                         "collection_name": store_binding["collection_name"],
@@ -292,6 +301,7 @@ def rag_templates_optimization(
                         "input_data_keys",
                         "collection_name",
                         "batch_size",
+                        "gpu_acceleration",
                     ],
                 }
             }
@@ -443,6 +453,7 @@ def rag_templates_optimization(
     # Component logic starts here
     # -------------------------------------------------------------------------
 
+    preset = (preset or "").strip() or "speed"
     if preset not in PRESET_SETTINGS:
         raise ValueError(f"preset must be one of {set(PRESET_SETTINGS)}; got {preset!r}.")
 
@@ -502,6 +513,7 @@ def rag_templates_optimization(
                 "input_data_keys": input_data_keys or [],
                 "batch_size": 20,
                 "preset": preset,
+                "gpu_acceleration": gpu_acceleration,
             }
 
             if (
