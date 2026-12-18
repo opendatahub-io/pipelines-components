@@ -73,7 +73,7 @@ The first task validates the model selection. MaaS mode requires a MaaS Secret a
 | Mode | CPU request | Host memory request | GPU request |
 | --- | --- | --- | --- |
 | CPU (default) | 4 CPUs | 16 GiB | 0 |
-| GPU (`gpu_acceleration=true`) | 4 CPUs | 16 GiB | 1 `nvidia.com/gpu` |
+| GPU (`gpu_acceleration=true`) | 2 CPUs | 16 GiB | 1 `nvidia.com/gpu` |
 
 Both modes have limits of 32 CPUs and 64 GiB of host memory. GPU memory depends
 on the NVIDIA device assigned to the pod.
