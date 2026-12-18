@@ -53,6 +53,10 @@ jobs:
             build-context: .
             # The AutoMM pipeline targets Linux x86-64.
             platforms: linux/amd64
+          - name: pipelines-training-automl-autogluon_multimodal_training_pipeline
+            context: pipelines/training/automl/autogluon_multimodal_training_pipeline
+            build-context: .
+            platforms: linux/amd64
           - name: pipelines-training-automl-autogluon_tabular_training_pipeline
             context: pipelines/training/automl/autogluon_tabular_training_pipeline
           - name: pipelines-training-autorag-documents_rag_optimization_pipeline
