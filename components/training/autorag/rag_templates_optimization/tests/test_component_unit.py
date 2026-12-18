@@ -501,6 +501,7 @@ class TestRagTemplatesOptimizationRun:
         ("inference_image", "expected_image"),
         [
             (None, "quay.io/opendatahub/odh-autorag-inference:odh-stable"),
+            ("", "quay.io/opendatahub/odh-autorag-inference:odh-stable"),
             ("quay.io/example/autorag-inference:test", "quay.io/example/autorag-inference:test"),
         ],
     )
@@ -534,7 +535,8 @@ class TestRagTemplatesOptimizationRun:
         with (
             mock.patch.dict("sys.modules", mocks.modules),
             mock.patch.dict(
-                "os.environ", {"RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE": inference_image} if inference_image else {}
+                "os.environ",
+                {"RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE": inference_image} if inference_image is not None else {},
             ),
         ):
             generated_namespace["rag_templates_optimization"](

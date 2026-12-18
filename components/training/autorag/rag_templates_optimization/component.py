@@ -145,6 +145,7 @@ def rag_templates_optimization(
         maas_binding,
         validate_model_selection,
     )
+    from kfp_components.utils.consts import DEFAULT_AUTORAG_INFERENCE_IMAGE
 
     logging.basicConfig(level=logging.INFO)
     _logger = logging.getLogger("rag-templates-optimization")
@@ -265,10 +266,7 @@ def rag_templates_optimization(
                 "runtime_spec": {
                     "framework": "langgraph",
                     "protocol": "responses",
-                    "image": os.getenv(
-                        "RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE",
-                        "quay.io/opendatahub/odh-autorag-inference:odh-stable",
-                    ),
+                    "image": os.getenv("RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE") or DEFAULT_AUTORAG_INFERENCE_IMAGE,
                     "connections": {
                         "maas_secret_name": indexing_pipeline_params.get("maas_secret_name"),
                         "db_secret_name": indexing_pipeline_params.get("db_secret_name"),
