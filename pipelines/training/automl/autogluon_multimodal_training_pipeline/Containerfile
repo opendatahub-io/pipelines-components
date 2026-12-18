@@ -1,0 +1,28 @@
+ARG BASE_IMAGE=quay.io/aipcc/base-images/cuda13.0-torch2.13-el9.8:1797393989
+
+FROM ${BASE_IMAGE} AS runtime
+COPY pipelines/training/automl/autogluon_multimodal_training_pipeline/requirements.txt /tmp/requirements.txt
+RUN python -m pip install --no-cache-dir --require-hashes --only-binary :all: -r /tmp/requirements.txt
+
+FROM runtime AS builder
+RUN mkdir /tmp/kfp-src /tmp/wheels
+WORKDIR /tmp/kfp-src
+COPY pyproject.toml README.md __init__.py ./
+COPY components/ components/
+COPY pipelines/ pipelines/
+COPY utils/ utils/
+RUN python -m pip wheel --no-deps --no-build-isolation --wheel-dir /tmp/wheels .
+
+FROM runtime AS checkpoints
+COPY components/training/automl/autogluon_multimodal_models_training/checkpoints.json \
+    components/training/automl/autogluon_multimodal_models_training/prepare_checkpoints.py /tmp/automm/
+RUN python -c 'import torch; assert torch.version.cuda == "13.0"' && \
+    python /tmp/automm/prepare_checkpoints.py /tmp/checkpoints
+
+FROM runtime
+ENV AUTOMM_CHECKPOINT_DIR=/opt/automm/checkpoints \
+    HF_HUB_OFFLINE=1 \
+    HOME=/tmp
+COPY --from=checkpoints /tmp/checkpoints/ /opt/automm/checkpoints/
+COPY --from=builder /tmp/wheels/kfp_components-*.whl /tmp/
+RUN python -m pip install --no-cache-dir --no-deps /tmp/kfp_components-*.whl && python -m pip check
