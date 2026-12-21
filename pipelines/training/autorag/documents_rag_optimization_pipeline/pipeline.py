@@ -26,7 +26,7 @@ from kfp_components.components.training.autorag.shared.model_tasks import (
     MAAS_SECRET_KEYS,
     mount_direct_model,
 )
-from kfp_components.utils.consts import AUTORAG_IMAGE
+from kfp_components.utils.consts import AUTORAG_IMAGE, AUTORAG_INFERENCE_IMAGE
 
 MAX_CPUS = "32"
 MAX_MEMORY = "64Gi"
@@ -271,6 +271,7 @@ def documents_rag_optimization_pipeline(
             **model_inputs,
         )
         task.set_env_variable("RELATED_IMAGE_ODH_AUTORAG_IMAGE", task.container_spec.image)
+        task.set_env_variable("RELATED_IMAGE_ODH_AUTORAG_INFERENCE_IMAGE", AUTORAG_INFERENCE_IMAGE)
         task.set_caching_options(False)
         task.set_cpu_request("4").set_memory_request("16Gi").set_cpu_limit(MAX_CPUS).set_memory_limit(MAX_MEMORY)
         use_secret_as_env(task, db_secret_name, SECRET_KEY_TO_ENV, optional=True)
