@@ -32,7 +32,6 @@ COPY pipelines/training/autorag/documents_rag_optimization_pipeline/requirements
 # support rather than torch.cuda.is_available().
 RUN pip install --no-cache-dir --no-deps -r /tmp/requirements-gpu.txt && \
     pip install --no-cache-dir --no-deps -r /tmp/requirements-gpu-text-extraction.txt && \
-    python -c 'import pathlib, pypdfium2_raw; pathlib.Path(pypdfium2_raw.__file__).resolve().parent.joinpath("libpdfium.so").symlink_to("/usr/lib64/libpdfium.so")' && \
     python -c 'from ai4rag.utils.data.text_extraction import DoclingExtractionConfig, extract_text; from ai4rag.utils.clients.s3 import create_s3_client; from kfp_components.components.training.autorag.shared.component_status import component_status_tracker' && \
     python -c 'import torch, torchvision, onnxruntime as ort; assert torch.__version__.startswith("2.15."), torch.__version__; assert torch.version.cuda == "13.0", torch.version.cuda; assert "CUDAExecutionProvider" in ort.get_available_providers(), ort.get_available_providers(); print(torch.__version__, torchvision.__version__, ort.get_available_providers())'
 

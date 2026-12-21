@@ -16,6 +16,8 @@ from ..pipeline import documents_indexing_pipeline
 
 _EXPECTED_ROOT_DAG_TASK_IDS = (
     "documents-discovery",
+    # KFP numbers condition groups across the pipeline: extraction's two branches
+    # consume IDs 2 and 3, so the indexing branch group gets ID 4.
     "condition-branches-1",
     "condition-branches-4",
     "validate-indexing-models",
