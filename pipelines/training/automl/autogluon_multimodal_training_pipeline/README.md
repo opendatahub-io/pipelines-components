@@ -107,13 +107,13 @@ training manifest. The external test set replaces only the holdout set.
 
 ### Compile and run
 
-Build the [trainer image](../../../../components/training/automl/autogluon_multimodal_models_training/Containerfile)
-from the repository root and publish it to a registry the cluster can access.
-Choose an image name in that registry and set `AUTOMM_IMAGE` to it.
+Build the [MultiModal runtime image](Containerfile) from the repository root and
+publish it to a registry the cluster can access. Set `AUTOMM_IMAGE` to the image
+reference you want to publish.
 
 ```sh
 docker build --platform linux/amd64 \
-  -f components/training/automl/autogluon_multimodal_models_training/Containerfile \
+  -f pipelines/training/automl/autogluon_multimodal_training_pipeline/Containerfile \
   -t "$AUTOMM_IMAGE" .
 docker push "$AUTOMM_IMAGE"
 export RELATED_IMAGE_ODH_AUTOML_MULTIMODAL_IMAGE="$AUTOMM_IMAGE"
@@ -123,6 +123,16 @@ uv run python pipelines/training/automl/autogluon_multimodal_training_pipeline/p
 The compiler writes `pipeline.yaml` alongside `pipeline.py`. Pass `--output` to
 choose a different path or `--image` to specify the prebuilt image on the command
 line.
+
+The image uses the AIPCC CUDA 13.0 / PyTorch 2.13 base and installs the hashed
+[requirements](requirements.txt) at build time. To regenerate the lockfile after
+editing [requirements.in](requirements.in), run this from the pipeline directory:
+
+```sh
+uv pip compile --python-version 3.12 --python-platform x86_64-manylinux_2_34 \
+  --only-binary :all: --generate-hashes --emit-index-url --no-header \
+  --output-file requirements.txt requirements.in
+```
 
 The image build downloads the [pinned Hugging Face files](../../../../components/training/automl/autogluon_multimodal_models_training/checkpoints.json),
 verifies their SHA-256 digests, and packages each backbone as `config.json` and

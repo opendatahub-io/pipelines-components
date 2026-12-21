@@ -1,0 +1,896 @@
+--index-url https://packages.redhat.com/api/pypi/public-rhai/cuda13.0-torch2.13-el9.8-test/simple
+
+absl-py==2.5.1 \
+    --hash=sha256:57640e0b48d95cc153f6e4de066d446a8b3ed28b809d4685707765f83639e4b0
+    # via tensorboard
+accelerate==1.16.0 \
+    --hash=sha256:acd3e7f66ed64588f770cb7fb7646bab5794af3719dcfa900f44c2666047068e
+    # via autogluon-multimodal
+aiohappyeyeballs==2.7.1 \
+    --hash=sha256:a1cca41e91ae275168f0c414ff5c697e65fc94a2de2f11a6b773fd429d322820
+    # via aiohttp
+aiohttp==3.14.5 \
+    --hash=sha256:85e271ae756073987a10bfe157b5ebf9194d5f52ead4eb7ee06aa2562bf3369d \
+    --hash=sha256:9683c4285d09e538e7234e6ffb67502d398010a263a7338aa0f126148e9d3ef0
+    # via
+    #   aiohttp-cors
+    #   fsspec
+    #   ray
+aiohttp-cors==0.8.1 \
+    --hash=sha256:9619bd2f1ff2aa1ac5eefd2773d9c0d3dc210411710d5c7aee8ec0cd5c2368d2
+    # via ray
+aiosignal==1.4.0 \
+    --hash=sha256:2ccbda1fe45031c7a6285df9c24615af0160377d68570a24f42a6953676e7681
+    # via aiohttp
+annotated-doc==0.0.7 \
+    --hash=sha256:540d2051e6ecf7149c2410a2788f3a6c56fb7c7ef5ec44924655fe73b60873a9
+    # via typer
+annotated-types==0.8.0 \
+    --hash=sha256:ceb5731485f424d225748ecdb7552c50d14fb9a5d1ef71f2c739f36e93930f9e
+    # via pydantic
+antlr4-python3-runtime==4.9.3 \
+    --hash=sha256:ad839327f7f3da7b62574f4f910db02da418a74f6f85a7d15c5ca83d418a3698
+    # via omegaconf
+anyio==4.16.0 \
+    --hash=sha256:147069d3e7a98bc6a044d831d84e4145df00eb0cc3df15236ad776cf78f6995d
+    # via httpx
+attrs==26.1.0 \
+    --hash=sha256:e0976a630c1532510b6089fe314661961caeff1ae81726621857d290c2fe0f10
+    # via
+    #   aiohttp
+    #   jsonschema
+    #   referencing
+autogluon-common==1.6.3+rhaiv.2 \
+    --hash=sha256:006095d8a4e3d5ba8f4719d8bc5aeaaf33baa88c43d101dbec43a55db92065c7
+    # via
+    #   autogluon-core
+    #   autogluon-features
+    #   autogluon-multimodal
+autogluon-core==1.6.3+rhaiv.2 \
+    --hash=sha256:0928dd2e2b1f5db194272e199ac8b7016aa3a163b8894e5a5528c453fbc39e42
+    # via autogluon-multimodal
+autogluon-features==1.6.3+rhaiv.2 \
+    --hash=sha256:5c0d3e88814a33a7661b1c681d6e96a36576c63099e4c6cd60a1d29a031b68ff
+    # via
+    #   autogluon-core
+    #   autogluon-multimodal
+autogluon-multimodal==1.6.3+rhaiv.2 \
+    --hash=sha256:5133682ca8dfa410f0b893611dd937c4d5aceaffe8e1654b27ae7410c13d0f43
+    # via -r requirements.in
+beautifulsoup4==4.15.0 \
+    --hash=sha256:908d02858aa9fcde15984f48ce4d945b7b225ba0673b6d6bf113970eb5feb713
+    # via gdown
+boto3==1.44.23 \
+    --hash=sha256:cbe7fa45c5d99a0100b85f98eb34119629ae485c209f0c4316f3108eed6ef76a
+    # via
+    #   -r requirements.in
+    #   autogluon-common
+    #   autogluon-core
+    #   autogluon-multimodal
+botocore==1.44.23 \
+    --hash=sha256:91e3b9c2e378f994b652550a5dbd2783e8864dab74797e7ddc26699d047d860e
+    # via
+    #   boto3
+    #   s3transfer
+certifi==2026.11.20 \
+    --hash=sha256:6996c6fcf72c55130ccc6a32102e67c7f95293d9f45d04606da295fb5bebc743
+    # via
+    #   httpcore
+    #   httpx
+    #   kfp-server-api
+    #   kubernetes
+    #   requests
+cffi==2.1.1 \
+    --hash=sha256:39823a8fee805bd09f23e887ce78391fb09195984b5f5797d3fd35b4b5ffb5ff \
+    --hash=sha256:407b61f09b95aa399d534a9378d2165ffb22f38fac45c9835f675ff66dc34861
+    # via cryptography
+charset-normalizer==3.5.3 \
+    --hash=sha256:9b7214f29ea865efbf9371d50ae71c24e4baac12ba3127325d3326a9a92a41e6
+    # via requests
+click==8.5.1 \
+    --hash=sha256:80e1fecf5306a996ff0a302658432914b67cc3a9d49ef9a90ebf71d87794d39a
+    # via
+    #   click-option-group
+    #   huggingface-hub
+    #   kfp
+    #   model-index
+    #   nltk
+    #   openmim
+    #   ray
+click-option-group==0.5.7 \
+    --hash=sha256:7093102a2c1b7f81ca1174898d815104e4cd3a4e8f480d46121f7b2f96b071a3
+    # via kfp
+cloudpickle==3.1.3 \
+    --hash=sha256:e8cb228536a2bc6c4bb6f0d2d1e953aef906579d8daffa871d894747cd27b616
+    # via
+    #   hyperopt
+    #   joblib
+colorama==0.4.6 \
+    --hash=sha256:a02e49bc4879b3dc81c4ae14b60523d0982d537221a19499836527af075ab28e
+    # via openmim
+colorful==0.5.8 \
+    --hash=sha256:0fbb90174b8267fdca78b27cebe9bb9d133f958b97f3bdfc43857c40c3d3206b
+    # via ray
+contourpy==1.4.0 \
+    --hash=sha256:83481a1f3ec0c25f2a8b0d2d3681fa79d6e540e67f16cb6d13e0738c0c014d7c \
+    --hash=sha256:a24c5c6fe4a58d32c23592f709d3bce57b4c954c08b02bb774a8823355b8141c
+    # via matplotlib
+cryptography==51.0.1 \
+    --hash=sha256:3874733881383d4535ddd633d4ae00d74df1b32795ec5c7688a631007ff5cfdc \
+    --hash=sha256:e8cb326ccdbd075c2a007184294df48d78652da358a809baa73f62d3e8f1fa1a
+    # via google-auth
+cycler==0.12.1 \
+    --hash=sha256:4782ed9279a146a762aeb9734c21c68c0de629edc5fbf5d5012fb27be7a7c989
+    # via matplotlib
+datasets==5.2.0 \
+    --hash=sha256:5b76c5d3754156d584301400c449e9d4819e3cc777a4dcca86bb723841e63460
+    # via evaluate
+defusedxml==0.7.1 \
+    --hash=sha256:89e609acbe8e5e86698d4428cf8e2d939cc330ef52363f4f5df6061f2dad5f5d
+    # via
+    #   autogluon-multimodal
+    #   nltk
+dill==0.4.1 \
+    --hash=sha256:e7c1965f181ecef963e60dd64e6f4e2a109a29f48226c8cd90cefdb15ab4fb42
+    # via
+    #   datasets
+    #   evaluate
+    #   multiprocess
+distlib==0.4.5 \
+    --hash=sha256:859323594731309df5445cd4bb0802514fd07a1bd9360744af9e8412a6ba8410
+    # via virtualenv
+docstring-parser==0.18.0 \
+    --hash=sha256:b243ec613deb610fa4664b03b01d550fdd48066942057715acb33bc4ea2d242b
+    # via kfp
+durationpy==0.12 \
+    --hash=sha256:391439f225590c8fe7f4447bd49ffc1b611f508ac6868fbe03e331504945085c
+    # via kubernetes
+evaluate==0.4.6 \
+    --hash=sha256:51e29c81a817222de445d464c0ea52df6f98496642555d7a40f060b5d13ed994
+    # via autogluon-multimodal
+filelock==4.5.3 \
+    --hash=sha256:01cedf1851c3017a622f3f07c9f1979c47b8a774d5e5e0ceeaf853469b83cd85
+    # via
+    #   datasets
+    #   gdown
+    #   huggingface-hub
+    #   python-discovery
+    #   ray
+    #   torch
+    #   virtualenv
+fonttools==4.69.1 \
+    --hash=sha256:e22d7b1a30830c19b618b89081167d6150cb7b6cabfa73d4784da9ea6564d474
+    # via matplotlib
+frozenlist==1.8.0 \
+    --hash=sha256:07e907424532c1cac3ced5e1c99841285d32823fe16f15b19ae7a665fc32850b \
+    --hash=sha256:9660cc1882304d06ff0a43d3a9c0783ceeeb8eaddefcc67cc9a954bc9338825c
+    # via
+    #   aiohttp
+    #   aiosignal
+fsspec==2026.9.0 \
+    --hash=sha256:0474f70df339641f96713613cb079cc27cd5dd0a5caa19ce63d54e90bf22d819
+    # via
+    #   autogluon-multimodal
+    #   datasets
+    #   evaluate
+    #   huggingface-hub
+    #   lightning
+    #   pytorch-lightning
+    #   ray
+    #   torch
+future==1.0.0 \
+    --hash=sha256:78f3f50a13dd3a1ce7376b7ab1652e8e6d463e4f122f61b2cc3c491ae763196a
+    # via hyperopt
+gdown==6.5.2 \
+    --hash=sha256:5134c944749398405d807ebd8e0970b52fada6fee038f391bec09381f0c940bb
+    # via nlpaug
+google-api-core==2.46.1 \
+    --hash=sha256:c23fbdca3ddedcf9843d738827ef0114c0c4dbe63c8c7fac03a6248c9d3c0094
+    # via
+    #   google-cloud-core
+    #   google-cloud-storage
+    #   kfp
+    #   opencensus
+google-auth==2.63.5 \
+    --hash=sha256:0cd9326816add70223936907c936f3c38aef856b8b4b44349e456156112f5030
+    # via
+    #   google-api-core
+    #   google-cloud-core
+    #   google-cloud-storage
+    #   kfp
+google-cloud-core==2.9.1 \
+    --hash=sha256:c62d7e3e5d1897391272b40be3f30673608a94900e5c15e63ee16fc4eab1b45f
+    # via google-cloud-storage
+google-cloud-storage==3.18.1 \
+    --hash=sha256:026bf99c31e27532410a6450948eccaab07468156140d40b5ec0bf6ca3250814
+    # via kfp
+google-crc32c==1.9.1 \
+    --hash=sha256:04b17b3420211b1a23574ea26d054d5700755c7bff0522ce9f014276df6710fa
+    # via
+    #   google-cloud-storage
+    #   google-resumable-media
+google-resumable-media==2.11.0 \
+    --hash=sha256:cf370d761f04b631a10e788485df7815f83d96c0959a2fab53359ff9a12b987b
+    # via google-cloud-storage
+googleapis-common-protos==1.76.0 \
+    --hash=sha256:ebf401467487612a4390e3a699c970197aabfd4ed30564348822ade93cae92f6
+    # via google-api-core
+grpcio==1.86.0 \
+    --hash=sha256:02ebe9500cb46ddd946b16d052fa3e5d386bd0565c3d7af7782fa3a80b6b2bbe \
+    --hash=sha256:44bffabce50d9d48653da6288662a6802ea5115315a3e56516948cefac0a24e5
+    # via
+    #   ray
+    #   tensorboard
+h11==0.16.0 \
+    --hash=sha256:d29689069cead31a808b09a88e9af9130959df75bc25d8d92aeca93e79562dce
+    # via httpcore
+hf-xet==1.8.2 \
+    --hash=sha256:966e80e03bf6db500c45617e4290f822a3c74bc5dc5d5cd5d517e821d206ea19 \
+    --hash=sha256:f2075a3805ad93f5a6bea52c7f2dd6e988f7383be97ffabf54a9f7030b14efd1
+    # via huggingface-hub
+httpcore==1.0.9 \
+    --hash=sha256:5ce6ec3a2e7135466e9faa45501db47bc3b930b5426b98654df113b1b989358b
+    # via httpx
+httpx==0.29.0 \
+    --hash=sha256:fe92f3f8108d6420c243a9e10176b34964b61ae3d73612db86e6220b12f9406d
+    # via huggingface-hub
+huggingface-hub==1.33.0 \
+    --hash=sha256:7279a97d314c282df1b034d2e8a24238999ebb165ab421147e8820678cca4c43
+    # via
+    #   accelerate
+    #   datasets
+    #   evaluate
+    #   timm
+    #   tokenizers
+    #   transformers
+hyperopt==0.2.7 \
+    --hash=sha256:0f9bf558c69ad183210e98da3f7177a3a6ff6f617ab0134e650dc68a1ab53d90
+    # via autogluon-core
+idna==3.22 \
+    --hash=sha256:9bef04810812578bfc037edf0f26b0a07433747375b95726b6a897e2c14c00c0
+    # via
+    #   anyio
+    #   httpx
+    #   requests
+    #   yarl
+imageio==2.38.2 \
+    --hash=sha256:5b8965d44d555a8ad80bc7ac0eb4c7a5f81c0b8f3c000fd53c7c0fa0f795b882
+    # via scikit-image
+jinja2==3.1.6 \
+    --hash=sha256:5917bc78e5360c6a49ee29dd87b5815aaa99cec817b4d134f52a70832cd59f14
+    # via
+    #   autogluon-multimodal
+    #   torch
+jmespath==1.1.0 \
+    --hash=sha256:94c821738de6874cd8988b4caa4c61813621bceb156592cd77e94a12b4b2c454
+    # via
+    #   boto3
+    #   botocore
+joblib==1.6.0 \
+    --hash=sha256:529cc00af70f2780647b311eff5460bf049c239b45c4aa4152c5b1cca8c9f006
+    # via
+    #   autogluon-common
+    #   nltk
+    #   scikit-learn
+jsonschema==4.23.0 \
+    --hash=sha256:cb1ac49be29bcb984d2cd5a017d9c304f854a6ed59dfea92272c6b43dcf5f0b4
+    # via
+    #   autogluon-multimodal
+    #   ray
+jsonschema-specifications==2025.9.1 \
+    --hash=sha256:9d8028875a3f27bb37766f07f9e63b2d6ec1a0ad4987b93b1eb111b75f0271d9
+    # via jsonschema
+kfp==2.17.0 \
+    --hash=sha256:6232f8259ac01dea8392eefc30762da43f04109768ba711cd0b9ba4146855e88
+    # via
+    #   -r requirements.in
+    #   kfp-kubernetes
+kfp-kubernetes==2.17.0 \
+    --hash=sha256:14ded7ede76f5ae6198f6dfa2ad856127ad767dcbfd509f58a052197d84c1fb3
+    # via -r requirements.in
+kfp-pipeline-spec==2.18.3 \
+    --hash=sha256:3b0e8ea84361eed01fb0faaa854585b2bb90f636d59d840863539204f3fce21f
+    # via kfp
+kfp-server-api==2.17.3 \
+    --hash=sha256:a12232e9db7901fabc3f4e2b7b7be171997c2ada645aa486e90d48662e7bccc2
+    # via kfp
+kiwisolver==1.5.1 \
+    --hash=sha256:5ca7393fdecc494bc2d731dffb69abadad714f52242937809a135d2f9a4719c6 \
+    --hash=sha256:6c8e1c4d32cd8f0c6fc0f4396020941b32a190ab4b13a8e37573efc68ae97130
+    # via matplotlib
+kubernetes==36.0.3 \
+    --hash=sha256:7c09c2864a799dd0106e7cd00691cedf5b774308ae54f56bbedb1f40e7d046e8
+    # via kfp
+lazy-loader==0.6 \
+    --hash=sha256:a624798610fafb9f3b3a64b380769a0a0ff627d3749bef46e4ad76ab60afa065
+    # via scikit-image
+lightning==2.6.6 \
+    --hash=sha256:49e9127557935e22acfe463700dda5ace41e6a83dcff10606df26a491ca3a128
+    # via autogluon-multimodal
+lightning-utilities==0.15.3 \
+    --hash=sha256:e7ae7c2301437a0c9e7461de3a145afe978cb1b8ebc944fb0e03b7208ab9d959
+    # via
+    #   lightning
+    #   pytorch-lightning
+    #   torchmetrics
+markdown==3.11.4 \
+    --hash=sha256:8d727ae1f84d8d0d40cd9679f18ea8e3d53be6ed9056150aa620962ae03fa729
+    # via
+    #   model-index
+    #   tensorboard
+markdown-it-py==4.3.0 \
+    --hash=sha256:1e1c1999035557118d4e799aa11f6c58e53229bd2facaf46c6db4efa269a96c1
+    # via rich
+markupsafe==3.0.4 \
+    --hash=sha256:1f10a4b1ff134ff319e6ceef983f6847dd4617a43f2ac38d93756e966bf8b841 \
+    --hash=sha256:c674d9198510001537bb823988c044ee03f77a2147fa278839ebbfbd241d6244
+    # via
+    #   jinja2
+    #   werkzeug
+matplotlib==3.11.2 \
+    --hash=sha256:0084eb5804c6141f258bb63ff4fe5f79e6c3c5dc50883e28eef82efa72aeaa6e \
+    --hash=sha256:d8d5d7938c56d9655f489deefc16c1b36aa78edba1891846b4de8605474b2b90
+    # via autogluon-core
+mdurl==0.1.2 \
+    --hash=sha256:1f71cbfc5fd6569171a0c7e05993fc5a19f4d6950656937b46d85f984e004821
+    # via markdown-it-py
+model-index==0.1.11 \
+    --hash=sha256:e3bbf614d2033f940e4290ee992f31ad2d97daccfdcde4fb361e6ea4353c1d3f
+    # via openmim
+mpmath==1.3.0 \
+    --hash=sha256:a5e113a6ae2b137d8eed9011fb19998034a1e4c7ecc4ae38337bcfb67f857d3c
+    # via sympy
+msgpack==1.2.4 \
+    --hash=sha256:22cdc6994bf3acdde678cca43df70ca82c868836e54e9b79b733222b63631d80 \
+    --hash=sha256:6351e50cbdb1d3c1d56c1aaa0c0c9b9c8aed7d7daacc325b5340c8a6cb884e47
+    # via ray
+multidict==7.2.1 \
+    --hash=sha256:5481bed6c475ac7599e47183d6c4768c3ca94f45349b3d542c328b52ed47b0d5 \
+    --hash=sha256:96370ce08fdbfa4289ac9ebd9bc278b42256b52c252d5c3e02c5726a8ff6e9d8
+    # via
+    #   aiohttp
+    #   yarl
+multiprocess==0.70.16 \
+    --hash=sha256:dab7a014d6c15a1c10c6788ba292df75b91f5b9ee8b043ba068e599dfe4fc391
+    # via
+    #   datasets
+    #   evaluate
+narwhals==2.31.0 \
+    --hash=sha256:4669356da217a7996b18efc6eb8b6191c8c34ce9bd7b60d3cb0f650563afe386
+    # via scikit-learn
+networkx==3.7 \
+    --hash=sha256:60e927efea93daec9b438d86e973425b6a015b39069a3d1cf3a111de415d53ed
+    # via
+    #   autogluon-core
+    #   hyperopt
+    #   scikit-image
+    #   torch
+nlpaug==1.1.11 \
+    --hash=sha256:4dd3b22ca2a02a64b410b5b0cfc40023631765530a2dfe86e959ae675b42fdbe
+    # via autogluon-multimodal
+nltk==3.10.4 \
+    --hash=sha256:74c02db72199b1034f48ec33fc44883c2b8ac5be8b281fda47b248f6a07decb9
+    # via autogluon-multimodal
+numpy==2.5.5 \
+    --hash=sha256:2add9783a2798beafb35dc7f6737b84a163b97eed7f3961c288ea439d132a065 \
+    --hash=sha256:caf11beecf8bdfefd10f0a7e9ceb358264a22b092dfbfd7ee1f4ca2ba14de4d7
+    # via
+    #   accelerate
+    #   autogluon-common
+    #   autogluon-core
+    #   autogluon-features
+    #   autogluon-multimodal
+    #   contourpy
+    #   datasets
+    #   evaluate
+    #   hyperopt
+    #   imageio
+    #   matplotlib
+    #   nlpaug
+    #   pandas
+    #   pytorch-metric-learning
+    #   scikit-image
+    #   scikit-learn
+    #   scipy
+    #   seqeval
+    #   tensorboard
+    #   tensorboardx
+    #   tifffile
+    #   torchmetrics
+    #   torchvision
+    #   transformers
+nvidia-ml-py3==7.352.0 \
+    --hash=sha256:8afec9bd6e9248c20d1b146433c1c062dc45ef11d4d74d76707cdd255a2ac002
+    # via autogluon-multimodal
+oauthlib==4.0.1 \
+    --hash=sha256:e6cb35a3b2a07a8c359af25e90876e2da717a8418eaf69c562b9227d428dd47e
+    # via requests-oauthlib
+omegaconf==2.3.1 \
+    --hash=sha256:d4d48d1eb86624c75561afa60dc2fd52c7fc38bf11a7a86065963ad5db17a086
+    # via autogluon-multimodal
+opencensus==0.11.4 \
+    --hash=sha256:971a201007941978f41ae390683bbb6ea01e99e8b96b4fc57e058c8f5716cc0f
+    # via ray
+opencensus-context==0.1.3 \
+    --hash=sha256:e4c8a2d790b3f32ff647ce9bf53a6da79c781f11a523ab3340b5cdc388a73b44
+    # via opencensus
+openmim==0.3.8 \
+    --hash=sha256:5e3cc32c40dbfb1acc22ded86508c724821eaed2081007c6610246085fc7d9f4 \
+    --hash=sha256:8afd5684aa1401106f1be55ed18be5e82c65cd10270c45b9c4c50c9e7c734455
+    # via autogluon-multimodal
+opentelemetry-api==1.46.1 \
+    --hash=sha256:454f2865e0c59728e13661a4dd42385f531b8f611363d28344206914f9318c7a
+    # via
+    #   google-api-core
+    #   opentelemetry-exporter-prometheus
+    #   opentelemetry-sdk
+    #   opentelemetry-semantic-conventions
+opentelemetry-exporter-prometheus==0.67b1 \
+    --hash=sha256:bc35fdcc1f55a58c715886d69cf76b81838be1ebc6ddcb0c71d9d31e2dfdaeca
+    # via ray
+opentelemetry-proto==1.46.1 \
+    --hash=sha256:759deb137239a314c5571b85050691bf503ee6f15d0ab970c67bf0d0315e4d94
+    # via ray
+opentelemetry-sdk==1.46.1 \
+    --hash=sha256:66b6dbae0c3ad83570da67079aa8e82ba399997c196921192382a6cb78124edc
+    # via
+    #   opentelemetry-exporter-prometheus
+    #   ray
+opentelemetry-semantic-conventions==0.67b1 \
+    --hash=sha256:084c11fedaf28b682efd4837bac395c7a61a62a9551c066e22595015d360fa12
+    # via opentelemetry-sdk
+ordered-set==4.1.0 \
+    --hash=sha256:aa9a32c2bf5ce3a38b1ce75d18d96954e6c900cf0cb86a3eba5610a8bba3ea2f
+    # via model-index
+packaging==26.4 \
+    --hash=sha256:63fad008e767e165bf74a7c37b138ec843ac55b668296adacfcbdd943e772e2c
+    # via
+    #   accelerate
+    #   autogluon-common
+    #   datasets
+    #   evaluate
+    #   huggingface-hub
+    #   lazy-loader
+    #   lightning
+    #   lightning-utilities
+    #   matplotlib
+    #   pytesseract
+    #   pytorch-lightning
+    #   ray
+    #   scikit-image
+    #   tensorboard
+    #   tensorboardx
+    #   torchmetrics
+    #   transformers
+    #   virtualenv
+pandas==2.3.3 \
+    --hash=sha256:3ac637e58ff17469beb03e25dc3bd7ebde8136d5f8030eb24961889e7b025401 \
+    --hash=sha256:6e118e7f1db3e0b2a179587df2286c784e25540cbe98979d72466495220fe6bf
+    # via
+    #   autogluon-common
+    #   autogluon-core
+    #   autogluon-features
+    #   autogluon-multimodal
+    #   datasets
+    #   evaluate
+    #   nlpaug
+    #   openmim
+    #   ray
+pbr==7.1.3 \
+    --hash=sha256:be61c0b87781e2fd2ab82423dddfa9c8d927eb50d9d1bae332e6819c7011e957
+    # via stevedore
+pdf2image==1.17.1 \
+    --hash=sha256:3ac486e23f7f0482a3f2accf814f0c62212146bd5c7eea170fed736ecd42bf23
+    # via autogluon-multimodal
+pillow==12.3.0 \
+    --hash=sha256:37e9d56e84dfaa52c58703736e0478d4740f46ef6fc9fc1b7b710574a19f911c \
+    --hash=sha256:79164856a049aa141173760dc6a31633ab96befc81dc2c2c40ea8ef7d4098ae0 \
+    --hash=sha256:88b70d3a1c67d0b90d66a2f2b74744724cfc238a5fc85bd80ae0200faffd7c67 \
+    --hash=sha256:a1aa1fbfae77bf828e0d978ce1096a8ef2810255b2578b7b72d972976893aa2c
+    # via
+    #   -r requirements.in
+    #   autogluon-multimodal
+    #   imageio
+    #   matplotlib
+    #   pdf2image
+    #   pytesseract
+    #   scikit-image
+    #   tensorboard
+    #   torchvision
+pip==26.3.1 \
+    --hash=sha256:f626525bb6cd85dde8c6b0f272a3d2f5238b7ae4b5ad559e6f4711d7abdda2d9
+    # via openmim
+platformdirs==4.14.10 \
+    --hash=sha256:74dfd763bf04970ffcb4ae6f5686ba579a3d25c7c398c5f1be0120bb1f2a406c
+    # via virtualenv
+prometheus-client==0.26.0 \
+    --hash=sha256:19f319d0f2af304e8cc365ce04fcd0646ef1834d05713f819416523c818a50eb
+    # via
+    #   opentelemetry-exporter-prometheus
+    #   ray
+propcache==0.5.4 \
+    --hash=sha256:7b12c93186560fdea654984b5bb73cab590482ae766cbecab1140bd4e2097e75 \
+    --hash=sha256:e7c93fa3bdb85222fc6573622409dacda928f1218d608b26b9f7a1df1479ec34
+    # via
+    #   aiohttp
+    #   yarl
+proto-plus==1.29.0 \
+    --hash=sha256:1bc49973e83b692a3e6f4ba5eeec6e690f167c773a7f035ee11e5df751b90a16
+    # via google-api-core
+protobuf==6.33.6 \
+    --hash=sha256:1a01f792787f72ea73fe425b70298e4534ffd89e0062f69360d0ceb26ca1e540 \
+    --hash=sha256:ffd62180e214276ee3a44556dd778d4671a68253d65a23100d30bb885e257e9a
+    # via
+    #   google-api-core
+    #   googleapis-common-protos
+    #   kfp
+    #   kfp-kubernetes
+    #   kfp-pipeline-spec
+    #   opentelemetry-proto
+    #   proto-plus
+    #   ray
+    #   tensorboard
+    #   tensorboardx
+    #   transformers
+psutil==7.2.2 \
+    --hash=sha256:8ff11f6d0c9c48875e07cfdcc9b3f26fca36af7df7d74bf81ac952ce42aaf8ae \
+    --hash=sha256:e99529ac577f1d9089b54a186f50dfc6534771d0872d0a75d5758af7a55b9628
+    # via
+    #   accelerate
+    #   autogluon-common
+py-spy==0.4.4 \
+    --hash=sha256:26aba069881955b182f0a4c2744cb6533f76445d6282d3051efb072e039a04e1 \
+    --hash=sha256:3a411efb1109d01dde34bf547dccc53b54161ade9156182bc157ad7b4aa4e4d7
+    # via ray
+py4j==0.10.9.9 \
+    --hash=sha256:5253933d3bbda5b57363980b1a20fba03acf773d875b9bfffa0ef1d06197bbb3
+    # via hyperopt
+pyarrow==24.0.0 \
+    --hash=sha256:73516f5a1f5118b955cea0245492106725771221ea61d4a7128a1238358770e2 \
+    --hash=sha256:a0125f35a1c2d0f6a239748439bf5a787e9e5940721849b7203d893a150166aa
+    # via
+    #   autogluon-common
+    #   autogluon-core
+    #   datasets
+    #   ray
+pyasn1==0.6.5 \
+    --hash=sha256:a04cb48bab1562a86f7de8f20386ea8109ff9a3c1911e7f3ac59430f9a92412d
+    # via pyasn1-modules
+pyasn1-modules==0.4.2 \
+    --hash=sha256:b0a9af3dcc0d15758d1608ce31f9007a475935de9664753d8373c1bebc5a8dba
+    # via google-auth
+pycparser==3.12 \
+    --hash=sha256:7800328f0cb1306c60ffab4b2b9051c5ff71e5e58be4950bf81cd18582bb85fb
+    # via cffi
+pydantic==2.14.4 \
+    --hash=sha256:0128f7dc40e32287faea2f50608d0f56fd4e6783455f208076055d02356beed3
+    # via
+    #   ray
+    #   typer
+pydantic-core==2.50.5 \
+    --hash=sha256:0cf3aa4e1e318940089aeb04278cbce0794911d6001cafab5c744f92ce9ee050 \
+    --hash=sha256:63aeb54652a72eb49f91198e96f61b2b1fdfd997d8967b9fb73b605ea6ccfc1c
+    # via pydantic
+pygments==2.21.0 \
+    --hash=sha256:58875204818f03f6d3cbba65f0b1f74261df3acadbe672c4f58698f729500850
+    # via rich
+pyparsing==3.3.3 \
+    --hash=sha256:6dedfb6f39ee35ee7b171c18ed8f3b52e82fa381cd13ad09a3568d22035a2fc0
+    # via matplotlib
+pysocks==1.7.1 \
+    --hash=sha256:208f64b107bc11559377de30ea4b2444bdb59f2c7b25258158f1eb32f93a682b
+    # via requests
+pytesseract==0.3.13 \
+    --hash=sha256:2b09722f79b505e7649ba5e4ac6f8581c4db41f31834c7deac0ac144a53a26ea
+    # via autogluon-multimodal
+python-dateutil==2.9.0.post0 \
+    --hash=sha256:fc32ba393a3df02206e7209ba902ddddca23cd22712585b169b1e0ff42a52053
+    # via
+    #   botocore
+    #   kfp-server-api
+    #   kubernetes
+    #   matplotlib
+    #   pandas
+python-discovery==1.9.12 \
+    --hash=sha256:e3f2e1ed4de33eeda792ab5005d8ca6a82927a5fec84f57614929f251361a8ec
+    # via virtualenv
+pytorch-lightning==2.6.6 \
+    --hash=sha256:1bed99ab826a6d4407a246675659b2c31d4d39e14dcd1a21e0246bf42239442a
+    # via lightning
+pytorch-metric-learning==2.8.1 \
+    --hash=sha256:b7ffc7cf52ec9a7fa4479c016c7962d0180e54f5de06126780b3072ee31d01f8
+    # via autogluon-multimodal
+pytz==2026.6 \
+    --hash=sha256:9f2d61727133f9596a89a4bf5a7077db21fee72cb613975b2cabc7b1c21ada5a
+    # via pandas
+pyyaml==6.0.4 \
+    --hash=sha256:7fc8bf9726484aeb9213dc5d78bb59fbe645e961af96c22c11c7d1323d529ef0 \
+    --hash=sha256:9e047e50dcca53db37cc58bb7fc014ebbe155b6d7246188e7e352f508260251a
+    # via
+    #   accelerate
+    #   autogluon-common
+    #   datasets
+    #   huggingface-hub
+    #   kfp
+    #   kubernetes
+    #   lightning
+    #   model-index
+    #   omegaconf
+    #   pytorch-lightning
+    #   ray
+    #   timm
+    #   transformers
+ray==2.58.2 \
+    --hash=sha256:2b9531c8de7aa54050efc9da9e991f0d376e0e7c8008122e893c93c778d08f3e \
+    --hash=sha256:4d7bfbbb4fce7e03bcd5a700672e5b21cc9c37a18cc4e1ce38968ed22f983255
+    # via autogluon-core
+referencing==0.37.0 \
+    --hash=sha256:c3ff93cbb6aa0d08ff275f705deb29665b201732853fe65944f393458ef7cea4
+    # via
+    #   jsonschema
+    #   jsonschema-specifications
+regex==2026.12.10 \
+    --hash=sha256:c76db96490138a98e231956e1e871ee37cca731893df84fc4c84127fa1b4a489 \
+    --hash=sha256:de4e7c89ea7b55d94796e4216c84884c9a718ebc686dc7b504e9ea691ef167f6
+    # via
+    #   nltk
+    #   transformers
+requests==2.33.0 \
+    --hash=sha256:3b7ea5c7a1cf112e226e4f2ca1a76b824ff24503172878a1a94c3f115352ca08
+    # via
+    #   autogluon-common
+    #   autogluon-core
+    #   autogluon-multimodal
+    #   evaluate
+    #   gdown
+    #   google-api-core
+    #   google-cloud-storage
+    #   kfp
+    #   kfp-kubernetes
+    #   kubernetes
+    #   nlpaug
+    #   openmim
+    #   ray
+    #   requests-oauthlib
+    #   requests-toolbelt
+requests-oauthlib==2.0.0 \
+    --hash=sha256:3122851b900f689ce9e14c1d04ad6b8345bcbfa126e7d6333f4dca7bd024a60d
+    # via kubernetes
+requests-toolbelt==1.0.0 \
+    --hash=sha256:258fcb271a63577d2d50403e175db7076a7ef664fecec3f0115b4687b23bfc91
+    # via kfp
+rich==15.0.0 \
+    --hash=sha256:6779153f32dab6bb20270c2c78274415aa6cf41724f4f5b9dbbca4d0d665eab6
+    # via
+    #   openmim
+    #   typer
+rpds-py==2026.9.1 \
+    --hash=sha256:20dfde1f5abc8fc554550f24540c817e8402fc42c855f0fe16997f338a9b54e0 \
+    --hash=sha256:f7aa987c69de298a547a85715034a7ea0b08d104b1ba49431fdb7d6c2014cbdd
+    # via
+    #   jsonschema
+    #   referencing
+s3transfer==0.19.3 \
+    --hash=sha256:3e38b845167deaef9f9185d756ea0166b90a8cc42284d7a702111bc790472e83
+    # via boto3
+safetensors==0.8.0 \
+    --hash=sha256:9a042c9f90ed1caeb43b362d9959f6f9981a5f6a5cff096a9db9fa7e7d65eb95 \
+    --hash=sha256:e40a4215985ee1bf98770dc9afad39ff7fc0264d6ab37998f13adc24d8416e48
+    # via
+    #   accelerate
+    #   timm
+    #   transformers
+scikit-image==0.22.0 \
+    --hash=sha256:17f2e18febdeeb1e5b5f29fc9d68ffe3ca8f0765dc4da9744d5ec9952b213041 \
+    --hash=sha256:29ed0c9249f97b11e309e920d0ee4e0d64a682edc136fc8fa18390ef19c811fa
+    # via autogluon-multimodal
+scikit-learn==1.9.1 \
+    --hash=sha256:356062567ddbff6ec1f5ecefafea47ebb506d99ccfee79be373d8cc09b77f8e0 \
+    --hash=sha256:81b002618cb254572e640e93ce1687d773d7198d0daa8529f8d6871e152d38fc
+    # via
+    #   autogluon-common
+    #   autogluon-core
+    #   autogluon-features
+    #   autogluon-multimodal
+    #   pytorch-metric-learning
+    #   seqeval
+scipy==1.18.1 \
+    --hash=sha256:36d329e8b7518811c64661336ca2904648efd4b64566227e6502fe66bb2c35de \
+    --hash=sha256:e3fa60a65fc060297d028140a67eb51ea412cbf12835afe5b64a1d5885a7e239
+    # via
+    #   autogluon-core
+    #   autogluon-multimodal
+    #   hyperopt
+    #   scikit-image
+    #   scikit-learn
+sentencepiece==0.2.3 \
+    --hash=sha256:7a1e19502745e9e62aad1282f04805dc969b12c347a34f78f168f45117fb18f0 \
+    --hash=sha256:f28335a51edd64e24e82c60d65e2d1428d6494561af40986d5cf35f894e04c6a
+    # via transformers
+seqeval==1.2.2 \
+    --hash=sha256:c4cc209dc33e30a04b9d3ce219637292186cb02e1a3d748590ba59556c5ed8a5
+    # via autogluon-multimodal
+setuptools==80.10.2 \
+    --hash=sha256:f00fa8447d1e338d94923277420e0f69f4bac60585add6d4b84691ee0b02f56b
+    # via
+    #   -r requirements.in
+    #   autogluon-core
+    #   openmim
+    #   pbr
+    #   tensorboard
+    #   torch
+shellingham==1.5.4 \
+    --hash=sha256:cba34452945d56055ba7d640962adf62a36730a740a0bd9fac2f08a8b2433273
+    # via typer
+six==1.17.0 \
+    --hash=sha256:b5e01641c988119ce86392f149bb5959de69abca001262b3fdd320f04bd3a9db
+    # via
+    #   hyperopt
+    #   kfp-server-api
+    #   kubernetes
+    #   opencensus
+    #   python-dateutil
+smart-open==10.0.4 \
+    --hash=sha256:d53838dec2840205c6579a6830e1e836465bc9255b562792b90293775e7283a7
+    # via ray
+soupsieve==4.1.5 \
+    --hash=sha256:3bed680f720abc37d3ad9757717672e5b2ea55f7e437c580b308b6382e4bd8f2
+    # via beautifulsoup4
+stevedore==5.4.1 \
+    --hash=sha256:3ca1f111551216a916fe241143bcca518ce58c7784f191bcbb5285b3768ac83c
+    # via autogluon-core
+sympy==1.14.0 \
+    --hash=sha256:070e48e298f85ba03941e5d945c9c73e81343767719dfda86bba02551c5d0a3e
+    # via torch
+tabulate==0.10.0 \
+    --hash=sha256:7c2ae65afdb6ca9e9db3abb794489804fb1d64d631f6b50b3ee49a13e8e3bcf1
+    # via
+    #   kfp
+    #   openmim
+tensorboard==2.21.0 \
+    --hash=sha256:cc5aab6b7573426430ab2a2b05b12bf723526943ac8098182bcb16f19ba17fea \
+    --hash=sha256:d8cf995af38bf1e159c747496a5ba361610aa3106bb5238d59da3f21780980a4
+    # via autogluon-multimodal
+tensorboard-data-server==0.7.2 \
+    --hash=sha256:18dea30606c9dc3c152d4f73689a8237b0742dfde094d72425f359fa8933cfc8 \
+    --hash=sha256:7163bca419c844c58d6335f8961a619385ae2d9be49af3861800ad42325edf74 \
+    --hash=sha256:73239e88560ea1c17ebd0b1c05c5027f3f3ee626a8e05a07608dad7d047d6350 \
+    --hash=sha256:e0698d341cf2875f14d912ce6c9dfb6812836e55fd2ca1842d5a98588e53283f
+    # via tensorboard
+tensorboardx==2.6.5 \
+    --hash=sha256:661916720babe2b9586dc8a8a80c63bb9402d0e284c7d6cd6128114102165749
+    # via ray
+text-unidecode==1.3 \
+    --hash=sha256:98604a6a5b752c2cfa65bc9d4612a084fa44ce44a9a5797f57ac8c1e4ae79da3
+    # via autogluon-multimodal
+threadpoolctl==3.8.0 \
+    --hash=sha256:ead40cba08efa7a3be23154ee0e8f4fbc94d3bd26733a0b4645c2bba40376219
+    # via scikit-learn
+tifffile==2026.12.12 \
+    --hash=sha256:be9b5d634f62b44b34c96723d31d902472711262c4de7b76951f92025786b1a2
+    # via scikit-image
+timm==1.0.3 \
+    --hash=sha256:e1167eea1dd57021c374b53eb5d38ac3894e3e068c8c2dc06a5b45d2a80b3f30
+    # via
+    #   -r requirements.in
+    #   autogluon-multimodal
+tokenizers==0.22.2 \
+    --hash=sha256:708d4c254fd31a76ffbfb1e0efae17b823b9c9720e1c5fbe8cdc6a191d4c74c0 \
+    --hash=sha256:7d5fb8557946365b9b814c53cb22220a1e2ad0b83dd439eba4aecdfc94ea2755
+    # via transformers
+torch==2.13.0 \
+    --hash=sha256:36b2cbbe086c1c65fda0c568d7f929a29c513fe44302f30cdf3756a92c0480b7 \
+    --hash=sha256:4506b290da6bff31c80778bf6e3fb36ec152f9e603e35bd109ad1ad60dbc404e
+    # via
+    #   -r requirements.in
+    #   accelerate
+    #   autogluon-multimodal
+    #   lightning
+    #   pytorch-lightning
+    #   pytorch-metric-learning
+    #   timm
+    #   torchmetrics
+    #   torchvision
+torchmetrics==1.7.4 \
+    --hash=sha256:762b741b25d9ad79de38bdccad6bd84998b9ab487111e7623a1015842a2f62a8
+    # via
+    #   autogluon-multimodal
+    #   lightning
+    #   pytorch-lightning
+torchvision==0.28.0 \
+    --hash=sha256:023bb61d98efd90d7919f7eed9b7359ad3ab2fb98d81ab35ed61e55bc1925392 \
+    --hash=sha256:1101d4125ac2fe087e1ff84a03f29223a9eb74452e609714184aeec26f776872 \
+    --hash=sha256:1c06fdde876e3390ebcf2cf9053ec19a7884793842778604a27c6de81003fe14 \
+    --hash=sha256:8370c18df1204a2589d8a098f3ce036883ae030d2757e8222b64b682153e1d46 \
+    --hash=sha256:dd28c6bbdea8af86d02e3b8bec94b150c953d5917c277a89c8ca7bfe68be4688 \
+    --hash=sha256:e1d16f7fd01e5f3356b11d8a83cdf783bf79c15c159f842a4aac518d5ed8b5e7
+    # via
+    #   -r requirements.in
+    #   autogluon-multimodal
+    #   timm
+tqdm==4.70.1 \
+    --hash=sha256:07ce0948d996c79f4e36954648bc3abf56dee8d42f9334e3e36a69555643553f
+    # via
+    #   autogluon-common
+    #   autogluon-core
+    #   autogluon-multimodal
+    #   datasets
+    #   evaluate
+    #   gdown
+    #   huggingface-hub
+    #   hyperopt
+    #   lightning
+    #   nltk
+    #   pytorch-lightning
+    #   pytorch-metric-learning
+    #   transformers
+transformers==5.14.1 \
+    --hash=sha256:e86286c6acb6a0e9791dda1f40a6b99384e8eda59439554a7f872e4721850175
+    # via autogluon-multimodal
+triton==3.7.1 \
+    --hash=sha256:81ee746838acc18019cf433f10cc1c0a344b53de3e444577288e03861e6cf54c \
+    --hash=sha256:fb46e67a31fef95d5859a65226c8723a40caa223981f357d5157c3f15eee5863
+    # via torch
+typer==0.29.3 \
+    --hash=sha256:d7e963d5c4d3e1fa009b8561b1d2e9f205486959521e256cef221002b22a98b1
+    # via transformers
+typing-extensions==4.16.0 \
+    --hash=sha256:b8a44b7b8e16c45513b66daad564b4b225e145ba668357f6243c345d01e2d655
+    # via
+    #   aiohttp
+    #   aiosignal
+    #   anyio
+    #   autogluon-core
+    #   beautifulsoup4
+    #   grpcio
+    #   huggingface-hub
+    #   lightning
+    #   lightning-utilities
+    #   opentelemetry-api
+    #   opentelemetry-sdk
+    #   opentelemetry-semantic-conventions
+    #   pydantic
+    #   pydantic-core
+    #   pytorch-lightning
+    #   referencing
+    #   torch
+    #   typing-inspection
+typing-inspection==0.4.5 \
+    --hash=sha256:b27b015fd3b99e5afab5c6d0fded04e839c741d0aa2694a5f4a2d08eb653d97f
+    # via pydantic
+tzdata==2026.6 \
+    --hash=sha256:6f70f42436c563e943532ff539a36fa991c4015e554396583eecf29f2a669aa9
+    # via pandas
+urllib3==2.7.0 \
+    --hash=sha256:732a463a76631e92074cfddeca9ba55e98f90c5cb77aa9979be96f1063f4fab4
+    # via
+    #   botocore
+    #   gdown
+    #   kfp
+    #   kfp-kubernetes
+    #   kfp-server-api
+    #   kubernetes
+    #   requests
+virtualenv==21.17.5 \
+    --hash=sha256:6fe6ae6e06babd51bd582fca5dbe667597874eb5190cfdbc6caa515d0a0b5243
+    # via ray
+websocket-client==1.9.2 \
+    --hash=sha256:33b4307da73e8dee6cdec1857b80c06b45adf9b608246d6cd92155f4baf889a5
+    # via kubernetes
+werkzeug==3.1.9 \
+    --hash=sha256:ab48fbdddce03ab51545e28a36391c88f9fa4f11669a95f66db0590b3717e445
+    # via tensorboard
+wrapt==2.5.2 \
+    --hash=sha256:704db5257745d9d4e176b506fccc75677fec27bac043edd01f2608916581944e \
+    --hash=sha256:e02c153092cc9bf32c870da5d2e9492c8b437dd346e8fa5f81c5998cc3a9103a
+    # via smart-open
+xxhash==4.1.0 \
+    --hash=sha256:221ebe5b5de8d425039a2df3e940551446260c0d6dfd3ae3707bee36b6755347 \
+    --hash=sha256:44e5eefb1cbfd5e0209d89ee1b84fb25d7afa7f6649ec67d21c4fcdecf7b3fcd
+    # via
+    #   datasets
+    #   evaluate
+yarl==1.25.1 \
+    --hash=sha256:eb5124ca3855504ac53cf37841ca1258d3c59299fed75f529edce30c065bf43d \
+    --hash=sha256:f2955499be8a517c5a50f64a0257bfc0c3f215c3482fb86508e5c33e2f0404da
+    # via aiohttp
