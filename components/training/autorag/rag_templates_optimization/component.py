@@ -40,13 +40,14 @@ def rag_templates_optimization(
     ``AI4RAGExperiment``, and the ``ragas``/``unitxt`` evaluators), since
     ``ai4rag`` no longer ships a single orchestration entry point for this flow.
 
-    Generated indexing specs forward ``settings.generation.language.code`` as
-    ``ocr_lang`` so production extraction uses the optimization run's OCR language.
+    Generated indexing specs pass ``settings.generation.language.code`` as
+    ``ocr_lang`` for production extraction.
 
-    Generated ``pattern.json`` indexing specs include ``gpu_acceleration`` and list
-    it in ``overrides_allowed``. Use them with an indexing pipeline version whose
-    signature supports ``gpu_acceleration``; older compiled pipelines and strict
-    validators do not recognize the field.
+    Generated ``pattern.json`` indexing specs list ``gpu_acceleration`` in
+    ``overrides_allowed``.
+
+    Use an indexing pipeline that supports ``gpu_acceleration``; older pipelines
+    and strict validators may reject it.
 
     Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also
     included in artifact metadata. Ranking uses the emitted optimization mean before HTML formatting,
