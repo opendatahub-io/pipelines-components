@@ -210,8 +210,10 @@ def autogluon_multimodal_models_training(
         with status.stage("prepare_training"):
             if use_gpu and not torch.cuda.is_available():
                 raise RuntimeError("The prototype requires a CUDA GPU unless compiled for CPU development.")
-            component_assets = files("kfp_components.components.training.automl.autogluon_multimodal_models_training")
-            checkpoints = json.loads((component_assets / "checkpoints.json").read_text(encoding="utf-8"))
+            # The KFP executor disables DSL decorators, so resolve the resource from the parent package.
+            automl_assets = files("kfp_components.components.training.automl")
+            manifest = automl_assets.joinpath("autogluon_multimodal_models_training", "checkpoints.json")
+            checkpoints = json.loads(manifest.read_text(encoding="utf-8"))
             model_labels = {checkpoint.partition(".")[0]: info["label"] for checkpoint, info in checkpoints.items()}
             checkpoint_root = os.environ.get("AUTOMM_CHECKPOINT_DIR")
             checkpoint_paths = {checkpoint: checkpoint for checkpoint in checkpoints}

@@ -2,6 +2,8 @@
 
 import importlib.metadata
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from time import time
@@ -24,6 +26,65 @@ CHECKPOINT_LICENSES = {
 
 class FakeTensor:
     """Expose the tensor type that SciPy checks when torch is loaded."""
+
+
+def test_executor_loads_packaged_checkpoint_manifest(tmp_path):
+    """The compiled trainer can read its manifest under the KFP executor."""
+    component_path = tmp_path / "ephemeral_component.py"
+    container = autogluon_multimodal_models_training.component_spec.implementation.container
+    component_path.write_text(
+        """
+import sys
+from types import ModuleType
+
+sys.modules["autogluon"] = ModuleType("autogluon")
+automm = sys.modules["autogluon.multimodal"] = ModuleType("autogluon.multimodal")
+automm.MultiModalPredictor = object
+torch = sys.modules["torch"] = ModuleType("torch")
+torch.Tensor = type("FakeTensor", (), {})
+"""
+        + container.command[-1],
+        encoding="utf-8",
+    )
+    checkpoint_dir = tmp_path / "checkpoints"
+    checkpoint_dir.mkdir()
+    executor_input = {
+        "inputs": {
+            "parameterValues": {
+                "split_manifest_path": "splits.json",
+                "workspace_path": str(tmp_path),
+                "use_gpu": False,
+            }
+        },
+        "outputs": {
+            "outputFile": str(tmp_path / "executor-output.json"),
+            "artifacts": {
+                name: {"artifacts": [{"uri": str(tmp_path / name)}]}
+                for name in ("models_artifact", "leaderboard", "component_status", "experiment_notebook")
+            },
+        },
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "kfp.dsl.executor_main",
+            "--component_module_path",
+            str(component_path),
+            "--function_to_execute",
+            "autogluon_multimodal_models_training",
+            "--executor_input",
+            json.dumps(executor_input),
+        ],
+        env={**os.environ, "_KFP_RUNTIME": "true", "AUTOMM_CHECKPOINT_DIR": str(checkpoint_dir)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    # An empty checkpoint directory stops after the manifest has been read.
+    checkpoint_file = checkpoint_dir / "mobilenetv3_small_100.lamb_in1k" / "config.json"
+    assert result.returncode != 0
+    assert f"Missing AutoMM image checkpoint file: {checkpoint_file}" in result.stderr, result.stderr
 
 
 @pytest.mark.parametrize(
