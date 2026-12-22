@@ -65,10 +65,13 @@ component_stage_map/
 | `kfp_run_id` | Run id from `dsl.PIPELINE_JOB_ID_PLACEHOLDER`. |
 | `published_at` | UTC ISO timestamp when the map was published. |
 
-Templates live under ``components/training/automl/shared/run_status_templates/pipelines/``. Dashboards should treat this artifact as the **expected** component-to-stage-to-step map; live progress comes from each component's ``component_status`` artifact.
+To supply a stage-map template, add `<pipeline_id>.json` under
+[`components/training/automl/shared/run_status_templates/pipelines/`](../shared/run_status_templates/pipelines/).
+Rebuild the AutoML runtime image used by the pipeline so the installed `kfp_components` package includes the file.
 
-To embed a JSON template at compile time, pass it to `dsl.component` through `embedded_artifact_path`.
-The embedded template's `pipeline_id` must match the publisher input.
+Dashboards use this artifact as the **expected** component-to-stage-to-step map. Each component's
+`component_status` artifact reports live progress.
+
 The publisher copies any `mlflow` block from the template as provided. If the template omits that block, the publisher builds it from the platform's `KFP_MLFLOW_CONFIG`.
 The AutoMM template uses `tracking_enabled: false` so the stage map reflects that AutoMM runs do not track metrics in MLflow.
 
