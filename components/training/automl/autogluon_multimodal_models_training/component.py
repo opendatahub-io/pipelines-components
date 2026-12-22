@@ -58,7 +58,10 @@ def autogluon_multimodal_models_training(
     from kfp_components.components.training.automl.shared import leaderboard_utils
     from kfp_components.components.training.automl.shared.classification_curves import build_curves_json
     from kfp_components.components.training.automl.shared.component_status import ComponentStatusTracker
-    from kfp_components.components.training.automl.shared.experiment_notebook_utils import write_experiment_notebook
+    from kfp_components.components.training.automl.shared.experiment_notebook_utils import (
+        replace_placeholder_in_notebook,
+        write_experiment_notebook,
+    )
     from kfp_components.components.training.automl.shared.run_status import shared_automl_dir
     from sklearn.metrics import mean_absolute_error, mean_squared_error
     from sklearn.preprocessing import StandardScaler
@@ -254,7 +257,9 @@ def autogluon_multimodal_models_training(
             model_dir = Path(models_artifact.path)
             model_dir.mkdir(parents=True, exist_ok=True)
             root_uri = models_artifact.uri.rstrip("/")
-            notebook_bytes = (shared_automl_dir() / "notebook_templates" / "multimodal_notebook.ipynb").read_bytes()
+            predictor_notebook_template = (
+                shared_automl_dir() / "notebook_templates" / "multimodal_notebook.ipynb"
+            ).read_text(encoding="utf-8")
 
         candidates = []
         failed = []
@@ -291,7 +296,17 @@ def autogluon_multimodal_models_training(
                             )
                         notebook = candidate_dir / notebook_relpath
                         notebook.parent.mkdir()
-                        notebook.write_bytes(notebook_bytes)
+                        write_json(
+                            notebook,
+                            replace_placeholder_in_notebook(
+                                json.loads(predictor_notebook_template),
+                                {
+                                    "<REPLACE_RUN_ID>": json.dumps(run_id),
+                                    "<REPLACE_MODEL_NAME>": json.dumps(backbone),
+                                    "<REPLACE_MODEL_URI>": json.dumps(f"{root_uri}/{backbone}"),
+                                },
+                            ),
+                        )
                         write_json(
                             candidate_dir / "model.json",
                             {

@@ -207,14 +207,14 @@ evaluation, ranking, holdout evaluation, and publishing.
 
 ### Score an image in a notebook
 
-Copy the full model directory from a trusted pipeline run's `model_uri` into an
-environment with the same AutoMM and PyTorch versions. Open the generated
-`notebooks/automl_predictor_notebook.ipynb` in that directory.
-Provide a local JPEG or PNG and execute the notebook in a fresh kernel. To verify
-offline inference, make the model directory and image available locally before
-blocking network access. The notebook displays the saved holdout scores and loads
-the predictor to score the image. For classification, it also shows per-class
-diagnostics and probabilities.
+Open `notebooks/automl_predictor_notebook.ipynb` for a backbone from a trusted
+pipeline run and provide a local JPEG or PNG. The notebook can download the model
+through the workbench's S3 connection and install the matching AutoMM, PyTorch,
+and TIMM versions from the RHAI CPU index. For offline inference, use a prepared
+kernel and set `local_model_dir` to your downloaded model directory.
+The notebook displays selection and holdout scores. For classification, it also
+shows per-class diagnostics, available ROC and precision–recall curves, and
+prediction probabilities.
 
 The model contains the standalone predictor under `predictor/`, its input schema
 in `model.json`, and the selection and holdout evaluation
@@ -226,6 +226,7 @@ for confusion matrices, per-class metrics, and ROC and precision–recall curves
 
 Open `automl_experiment_notebook.ipynb` from the
 `experiment_notebook` artifact. Configure the pipeline-server URL and project.
-The notebook uses the source run ID to retrieve the original inputs and pipeline
-version. For a run submitted directly from a local package, provide its compiled
-YAML. The final cell submits a new run.
+Use the source run to prefill the editable training settings, or clear its ID
+to configure a fresh run. Choose an uploaded pipeline version or set the path
+to a compiled YAML. Attach the artifact S3 connection to run the preflight
+checks, submit and monitor the run, and download the HTML leaderboard.

@@ -364,8 +364,10 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
         assert second["holdout_accuracy"] > first["holdout_accuracy"]
     assert html.count('class="uri-link"') == 2 * len(ranked)
     notebook = json.loads(Path(first["notebook"]).read_text())
-    prediction_cell = next(cell for cell in notebook["cells"] if cell["id"] == "97a0687a")
-    assert "MultiModalPredictor.load" in "".join(prediction_cell["source"])
+    model_settings = next(cell for cell in notebook["cells"] if cell["id"] == "model-settings")
+    assert f'model_uri = "{result}"\n' in model_settings["source"]
+    load_cell = next(cell for cell in notebook["cells"] if cell["id"] == "load-model")
+    assert "MultiModalPredictor.load" in "".join(load_cell["source"])
     holdout_cell = next(cell for cell in notebook["cells"] if cell["id"] == "holdout-results")
     assert "classification_report.json" in "".join(holdout_cell["source"])
     assert "bag.png" not in json.dumps(notebook)
@@ -556,7 +558,7 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
         "image_file": image_file,
         "display": displayed.append,
     }
-    for cell_id in ("holdout-results", "97a0687a"):
+    for cell_id in ("holdout-results", "load-model", "97a0687a"):
         cell = next(cell for cell in notebook["cells"] if cell["id"] == cell_id)
         exec("".join(cell["source"]), namespace)
     assert len(displayed) == 1
