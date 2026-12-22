@@ -1,43 +1,14 @@
 """Train and package the curated AutoMM image predictors."""
 
-from pathlib import Path
-from shutil import copy2
-from tempfile import TemporaryDirectory
-
 from kfp import dsl
-from kfp_components.components.training.automl.shared import classification_curves, leaderboard_utils
-from kfp_components.components.training.automl.shared import component_status as status_module
+from kfp_components.utils.consts import AUTOML_MULTIMODAL_IMAGE
 
-PYTORCH_RUNTIME_IMAGE = "docker.io/pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime"
 PREBUILT_CHECKPOINT_DIR = "/opt/automm/checkpoints"
-CHECKPOINT_MANIFEST = Path(__file__).with_name("checkpoints.json")
-PREDICTOR_NOTEBOOK_TEMPLATE = Path(__file__).with_name("predict_local_image.ipynb")
-EXPERIMENT_NOTEBOOK_TEMPLATE = Path(__file__).with_name("experiment_notebook.ipynb")
-LEADERBOARD_TEMPLATE = "leaderboard_html_template.html"
-
-
-_runtime_assets = TemporaryDirectory(prefix="automm-runtime-")
-copy2(CHECKPOINT_MANIFEST, _runtime_assets.name)
-copy2(PREDICTOR_NOTEBOOK_TEMPLATE, _runtime_assets.name)
-copy2(EXPERIMENT_NOTEBOOK_TEMPLATE, _runtime_assets.name)
-copy2(status_module.__file__, _runtime_assets.name)
-copy2(leaderboard_utils.__file__, _runtime_assets.name)
-copy2(classification_curves.__file__, _runtime_assets.name)
-copy2(Path(leaderboard_utils.__file__).with_name(LEADERBOARD_TEMPLATE), _runtime_assets.name)
 
 
 @dsl.component(
-    base_image=PYTORCH_RUNTIME_IMAGE,
-    packages_to_install=[
-        "torch==2.10.0",
-        "torchvision==0.25.0",
-        "autogluon.multimodal==1.6.3",
-        "timm==1.0.3",
-        "kfp==2.16.1",
-        "setuptools==80.10.2",
-    ],
+    base_image=AUTOML_MULTIMODAL_IMAGE,
     install_kfp_package=False,
-    embedded_artifact_path=_runtime_assets.name,
 )
 def autogluon_multimodal_models_training(
     split_manifest_path: str,
@@ -73,6 +44,7 @@ def autogluon_multimodal_models_training(
     import logging
     import os
     from importlib.metadata import version
+    from importlib.resources import files
     from math import isfinite, sqrt
     from pathlib import Path
     from statistics import mean
@@ -83,23 +55,19 @@ def autogluon_multimodal_models_training(
     import pandas as pd
     import torch
     from autogluon.multimodal import MultiModalPredictor
+    from kfp_components.components.training.automl.shared import leaderboard_utils
+    from kfp_components.components.training.automl.shared.classification_curves import build_curves_json
+    from kfp_components.components.training.automl.shared.component_status import ComponentStatusTracker
+    from kfp_components.components.training.automl.shared.experiment_notebook_utils import write_experiment_notebook
+    from kfp_components.components.training.automl.shared.run_status import shared_automl_dir
     from sklearn.metrics import mean_absolute_error, mean_squared_error
     from sklearn.preprocessing import StandardScaler
-
-    if "__KFP_EMBEDDED_ASSET_DIR" in globals():
-        import leaderboard_utils
-        from classification_curves import build_curves_json
-        from component_status import ComponentStatusTracker
-    else:
-        from kfp_components.components.training.automl.shared import leaderboard_utils
-        from kfp_components.components.training.automl.shared.classification_curves import build_curves_json
-        from kfp_components.components.training.automl.shared.component_status import ComponentStatusTracker
 
     logging.basicConfig()
     logging.getLogger(ComponentStatusTracker.__module__).setLevel(logging.INFO)
     logger = logging.getLogger(__name__)
     budget = 600
-    notebook_relpath = "notebooks/automl_multimodal_predictor_notebook.ipynb"
+    notebook_relpath = "notebooks/automl_predictor_notebook.ipynb"
 
     def write_json(path, data):
         path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
@@ -242,8 +210,8 @@ def autogluon_multimodal_models_training(
         with status.stage("prepare_training"):
             if use_gpu and not torch.cuda.is_available():
                 raise RuntimeError("The prototype requires a CUDA GPU unless compiled for CPU development.")
-            assets_dir = Path(globals().get("__KFP_EMBEDDED_ASSET_DIR", Path(__file__).parent))
-            checkpoints = json.loads((assets_dir / "checkpoints.json").read_text(encoding="utf-8"))
+            component_assets = files("kfp_components.components.training.automl.autogluon_multimodal_models_training")
+            checkpoints = json.loads((component_assets / "checkpoints.json").read_text(encoding="utf-8"))
             model_labels = {checkpoint.partition(".")[0]: info["label"] for checkpoint, info in checkpoints.items()}
             checkpoint_root = os.environ.get("AUTOMM_CHECKPOINT_DIR")
             checkpoint_paths = {checkpoint: checkpoint for checkpoint in checkpoints}
@@ -284,7 +252,7 @@ def autogluon_multimodal_models_training(
             model_dir = Path(models_artifact.path)
             model_dir.mkdir(parents=True, exist_ok=True)
             root_uri = models_artifact.uri.rstrip("/")
-            notebook_bytes = (assets_dir / "predict_local_image.ipynb").read_bytes()
+            notebook_bytes = (shared_automl_dir() / "notebook_templates" / "multimodal_notebook.ipynb").read_bytes()
 
         candidates = []
         failed = []
@@ -498,7 +466,7 @@ def autogluon_multimodal_models_training(
                 target = staged.get("label_column", "label").replace("_", " ")
                 description += f" Errors are in target units ({target})."
             html = leaderboard_utils._build_leaderboard_html(
-                template_path=Path(leaderboard_utils.__file__).with_name("leaderboard_html_template.html"),
+                template_path=shared_automl_dir() / "leaderboard_html_template.html",
                 table_html=table,
                 eval_metric=f"selection {metric_name}",
                 best_model_name=model_labels[winner["model"]],
@@ -532,19 +500,10 @@ def autogluon_multimodal_models_training(
                     json.loads((model_dir / name / "model.json").read_text(encoding="utf-8")) for name in model_names
                 ],
             }
-            notebook = json.loads((assets_dir / "experiment_notebook.ipynb").read_text(encoding="utf-8"))
-            notebook["cells"][1]["source"][0] = f"source_run_id = {run_id!r}\n"
-            experiment_dir = Path(experiment_notebook.path)
-            experiment_dir.mkdir(parents=True, exist_ok=True)
-            write_json(experiment_dir / "automl_multimodal_experiment_notebook.ipynb", notebook)
+            write_experiment_notebook(
+                output_dir=Path(experiment_notebook.path),
+                kind="multimodal",
+                replacements={"<REPLACE_RUN_ID>": json.dumps(run_id)},
+            )
+            experiment_notebook.metadata["display_name"] = "automl_experiment_notebook"
             return winner["model_uri"]
-
-
-def create_prebuilt_multimodal_training_component(base_image: str):
-    """Compile the trainer for an image that already has the runtime dependencies."""
-    return dsl.component(
-        autogluon_multimodal_models_training.python_func,
-        base_image=base_image,
-        install_kfp_package=False,
-        embedded_artifact_path=_runtime_assets.name,
-    )

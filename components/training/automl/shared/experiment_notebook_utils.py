@@ -92,10 +92,6 @@ def replace_placeholder_in_notebook(notebook: dict, replacements: dict[str, str]
     return notebook
 
 
-def _template_name(kind: Literal["tabular", "timeseries"]) -> str:
-    return f"{kind}_experiment_notebook.ipynb"
-
-
 @dataclass(frozen=True)
 class TabularExperimentNotebookConfig:  # pylint: disable=too-many-instance-attributes
     """Pipeline parameters to pre-fill the tabular experiment notebook template."""
@@ -193,12 +189,12 @@ def timeseries_experiment_notebook_replacements(
 def write_experiment_notebook(
     *,
     output_dir: Path,
-    kind: Literal["tabular", "timeseries"],
+    kind: Literal["tabular", "timeseries", "multimodal"],
     replacements: dict[str, str],
     include_user_test_data: bool = False,
 ) -> Path:
     """Write a run-level experiment launcher notebook under ``output_dir``."""
-    template_path = shared_automl_dir() / "notebook_templates" / _template_name(kind)
+    template_path = shared_automl_dir() / "notebook_templates" / f"{kind}_experiment_notebook.ipynb"
     with template_path.open(encoding="utf-8") as f:
         notebook = json.load(f)
 

@@ -10,8 +10,10 @@ from unittest.mock import Mock
 
 import pytest
 from kfp import dsl
+from kfp_components.components.training.automl.shared.experiment_notebook_utils import EXPERIMENT_NOTEBOOK_FILENAME
+from kfp_components.components.training.automl.shared.run_status import shared_automl_dir
 
-from ..component import EXPERIMENT_NOTEBOOK_TEMPLATE, autogluon_multimodal_models_training
+from ..component import autogluon_multimodal_models_training
 
 CHECKPOINT_LICENSES = {
     "mobilenetv3_small_100.lamb_in1k": "Apache-2.0",
@@ -38,7 +40,8 @@ class FakeTensor:
 )
 def test_experiment_notebook_validates_server_before_accessing_token(monkeypatch, pipeline_server, expected_host):
     """Validate the endpoint before reading credentials or starting a KFP client."""
-    notebook = json.loads(EXPERIMENT_NOTEBOOK_TEMPLATE.read_text(encoding="utf-8"))
+    template = shared_automl_dir() / "notebook_templates" / "multimodal_experiment_notebook.ipynb"
+    notebook = json.loads(template.read_text(encoding="utf-8"))
     source = "".join(next(cell["source"] for cell in notebook["cells"] if cell["id"] == "connect"))
     read_env = Mock(return_value=None)
     prompt = Mock(return_value="test-token")
@@ -228,7 +231,7 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     assert metadata["location"] == {
         "model_directory": winner,
         "predictor": f"{winner}/predictor",
-        "notebook": f"{winner}/notebooks/automl_multimodal_predictor_notebook.ipynb",
+        "notebook": f"{winner}/notebooks/automl_predictor_notebook.ipynb",
         "metrics": f"{winner}/metrics",
     }
     results = Path(result) / "metrics"
@@ -300,13 +303,17 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
         assert second["holdout_accuracy"] > first["holdout_accuracy"]
     assert html.count('class="uri-link"') == 2 * len(ranked)
     notebook = json.loads(Path(first["notebook"]).read_text())
-    assert "MultiModalPredictor.load" in "".join(notebook["cells"][-1]["source"])
-    assert "classification_report.json" in "".join(notebook["cells"][2]["source"])
+    prediction_cell = next(cell for cell in notebook["cells"] if cell["id"] == "97a0687a")
+    assert "MultiModalPredictor.load" in "".join(prediction_cell["source"])
+    holdout_cell = next(cell for cell in notebook["cells"] if cell["id"] == "holdout-results")
+    assert "classification_report.json" in "".join(holdout_cell["source"])
     assert "bag.png" not in json.dumps(notebook)
     assert json.loads(model.metadata["model_names"])[0] == winner
     assert model.metadata["context"]["models"][0] == metadata
-    experiment_doc = json.loads((Path(experiment.path) / "automl_multimodal_experiment_notebook.ipynb").read_text())
-    assert experiment_doc["cells"][1]["source"][0] == "source_run_id = 'source-run-id'\n"
+    experiment_doc = json.loads((Path(experiment.path) / EXPERIMENT_NOTEBOOK_FILENAME).read_text())
+    source_run = next(cell for cell in experiment_doc["cells"] if cell["id"] == "source-run")
+    assert source_run["source"][0] == 'source_run_id = "source-run-id"\n'
+    assert experiment.metadata["display_name"] == "automl_experiment_notebook"
 
     status = json.loads((Path(component_status.path) / "component_status.json").read_text())
     assert [(stage["id"], stage["status"]["state"]) for stage in status["stages"]] == [
@@ -488,6 +495,7 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
         "image_file": image_file,
         "display": displayed.append,
     }
-    for cell in notebook["cells"][2:]:
+    for cell_id in ("holdout-results", "97a0687a"):
+        cell = next(cell for cell in notebook["cells"] if cell["id"] == cell_id)
         exec("".join(cell["source"]), namespace)
     assert len(displayed) == 1
