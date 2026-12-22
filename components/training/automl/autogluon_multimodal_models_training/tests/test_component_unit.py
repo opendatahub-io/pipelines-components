@@ -217,8 +217,9 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     automm.MultiModalPredictor = Predictor
     monkeypatch.setitem(sys.modules, "autogluon", ModuleType("autogluon"))
     monkeypatch.setitem(sys.modules, "autogluon.multimodal", automm)
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.10.0", Tensor=FakeTensor))
-    monkeypatch.setattr(importlib.metadata, "version", {"autogluon.multimodal": "1.6.3", "timm": "1.0.3"}.__getitem__)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.13.0a0", Tensor=FakeTensor))
+    versions = {"autogluon.multimodal": "1.6.3", "torch": "2.13.0", "timm": "1.0.3"}
+    monkeypatch.setattr(importlib.metadata, "version", versions.__getitem__)
 
     split_path = tmp_path / "splits.json"
     split_path.write_text(
@@ -284,6 +285,8 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     assert calls == expected_calls
 
     metadata = json.loads((Path(result) / "model.json").read_text())
+    assert metadata["torch_version"] == "2.13.0a0"
+    assert metadata["torch_distribution_version"] == "2.13.0"
     assert metadata["eval_metric"]["split"] == "selection"
     assert metadata["eval_metric"]["name"] == (ranking_metric or "accuracy")
     assert metadata["class_order"] == ["bag", "shoe"]
@@ -457,7 +460,8 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     monkeypatch.setitem(sys.modules, "autogluon", ModuleType("autogluon"))
     monkeypatch.setitem(sys.modules, "autogluon.multimodal", automm)
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.10.0", Tensor=FakeTensor))
-    monkeypatch.setattr(importlib.metadata, "version", {"autogluon.multimodal": "1.6.3", "timm": "1.0.3"}.__getitem__)
+    versions = {"autogluon.multimodal": "1.6.3", "torch": "2.10.0", "timm": "1.0.3"}
+    monkeypatch.setattr(importlib.metadata, "version", versions.__getitem__)
 
     split_path = tmp_path / "splits.json"
     split_path.write_text(
@@ -558,7 +562,10 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
         "image_file": image_file,
         "display": displayed.append,
     }
+    monkeypatch.setenv("HF_HUB_OFFLINE", "0")
+    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "0")
     for cell_id in ("holdout-results", "load-model", "97a0687a"):
         cell = next(cell for cell in notebook["cells"] if cell["id"] == cell_id)
         exec("".join(cell["source"]), namespace)
+    assert os.environ["HF_HUB_OFFLINE"] == os.environ["TRANSFORMERS_OFFLINE"] == "1"
     assert len(displayed) == 1

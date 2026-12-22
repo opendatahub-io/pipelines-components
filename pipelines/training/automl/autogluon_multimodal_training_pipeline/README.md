@@ -209,9 +209,11 @@ evaluation, ranking, holdout evaluation, and publishing.
 
 Open `notebooks/automl_predictor_notebook.ipynb` for a backbone from a trusted
 pipeline run and provide a local JPEG or PNG. The notebook can download the model
-through the workbench's S3 connection and install the matching AutoMM, PyTorch,
-and TIMM versions from the RHAI CPU index. For offline inference, use a prepared
-kernel and set `local_model_dir` to your downloaded model directory.
+through the workbench's S3 connection and install AutoMM and its dependencies from
+the RHAI CPU index in a Linux Python 3.12 kernel. For models trained with other
+package versions, prepare a kernel using the versions in `model.json` and skip
+the installation cell. For offline inference, also set `local_model_dir` to your
+downloaded model directory.
 The notebook displays selection and holdout scores. For classification, it also
 shows per-class diagnostics, available ROC and precision–recall curves, and
 prediction probabilities.

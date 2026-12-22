@@ -322,6 +322,7 @@ def autogluon_multimodal_models_training(
                                 },
                                 "autogluon_version": version("autogluon.multimodal"),
                                 "torch_version": torch.__version__,
+                                "torch_distribution_version": version("torch"),
                                 "timm_version": version("timm"),
                                 "backbone_id": backbone,
                                 "checkpoint": {
