@@ -126,6 +126,23 @@ def test_experiment_notebook_validates_server_before_accessing_token(monkeypatch
         client.assert_called_once_with(host=expected_host, namespace="test-project", existing_token="test-token")
 
 
+def _run_predictor_notebook(notebook, model_dir, monkeypatch):
+    """Run the generated cells in order from the packaged notebooks directory."""
+    monkeypatch.chdir(model_dir / "notebooks")
+    Path("example.jpg").touch()
+    displayed = []
+    monkeypatch.setitem(sys.modules, "IPython.display", SimpleNamespace(display=displayed.append))
+    monkeypatch.setenv("HF_HUB_OFFLINE", "0")
+    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "0")
+    namespace = {}
+    for cell in notebook["cells"]:
+        if cell["cell_type"] == "code" and cell["id"] != "setup-dependencies":
+            exec("".join(cell["source"]), namespace)
+    assert os.environ["HF_HUB_OFFLINE"] == os.environ["TRANSFORMERS_OFFLINE"] == "1"
+    assert namespace["score_df"].to_dict("list") == {"image": [str(Path("example.jpg").resolve())]}
+    return displayed
+
+
 @pytest.mark.parametrize(
     ("fail_mobilenet", "fail_holdout", "checkpoint_mode"),
     [
@@ -199,6 +216,8 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
         def predict(self, data, *, as_pandas):
             assert list(data.columns) == ["image"]
             split = Path(data["image"].iloc[0]).stem.rsplit("-", 1)[0]
+            if split == "example":
+                return ["shoe"]
             assert split in {"selection", "holdout"}
             calls.append((split, self.backbone))
             if split == "holdout" and (
@@ -210,6 +229,8 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
 
         def predict_proba(self, data, *, as_pandas, as_multiclass):
             assert as_pandas and as_multiclass
+            if Path(data["image"].iloc[0]).name == "example.jpg":
+                return pd.DataFrame({"shoe": [0.9], "bag": [0.1]})
             assert all(Path(image).name.startswith("holdout-") for image in data["image"])
             return pd.DataFrame({"shoe": [0.1, 0.3], "bag": [0.9, 0.7]})
 
@@ -374,6 +395,13 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     holdout_cell = next(cell for cell in notebook["cells"] if cell["id"] == "holdout-results")
     assert "classification_report.json" in "".join(holdout_cell["source"])
     assert "bag.png" not in json.dumps(notebook)
+    from matplotlib import pyplot as plt
+
+    monkeypatch.setattr(plt, "show", lambda: plt.close())
+    displayed = _run_predictor_notebook(notebook, Path(result), monkeypatch)
+    assert displayed[-2].index.name == "Actual"
+    assert displayed[-2].columns.name == "Predicted"
+    assert displayed[-1].to_dict("list") == {"shoe": [0.9], "bag": [0.1]}
     assert json.loads(model.metadata["model_names"])[0] == winner
     assert model.metadata["context"]["models"][0] == metadata
     experiment_doc = json.loads((Path(experiment.path) / EXPERIMENT_NOTEBOOK_FILENAME).read_text())
@@ -552,20 +580,7 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     assert html.count("data:image/png;base64,") == 2
 
     notebook = json.loads((Path(model.path) / metadata["location"]["notebook"]).read_text())
-    displayed = []
-    image_file = tmp_path / "example.jpg"
-    image_file.touch()
-    namespace = {
-        "json": json,
-        "model_dir": model_dir,
-        "metadata": metadata,
-        "image_file": image_file,
-        "display": displayed.append,
-    }
-    monkeypatch.setenv("HF_HUB_OFFLINE", "0")
-    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "0")
-    for cell_id in ("holdout-results", "load-model", "97a0687a"):
-        cell = next(cell for cell in notebook["cells"] if cell["id"] == cell_id)
-        exec("".join(cell["source"]), namespace)
-    assert os.environ["HF_HUB_OFFLINE"] == os.environ["TRANSFORMERS_OFFLINE"] == "1"
-    assert len(displayed) == 1
+    displayed = _run_predictor_notebook(notebook, model_dir, monkeypatch)
+    assert len(displayed) == 2
+    assert displayed[0]["split"].item() == "selection"
+    assert "Holdout score" in displayed[1]

@@ -2,20 +2,44 @@
 
 import json
 import os
+import re
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from kfp_components.components.training.automl.shared.experiment_notebook_utils import write_experiment_notebook
 from kfp_components.components.training.automl.shared.run_status import shared_automl_dir
 
 
-def _code_cells(template):
+def _template_cells(template):
     path = shared_automl_dir() / "notebook_templates" / template
     notebook = json.loads(path.read_text(encoding="utf-8"))
-    return {cell["id"]: "".join(cell["source"]) for cell in notebook["cells"] if cell["cell_type"] == "code"}
+    return notebook["cells"]
+
+
+@pytest.mark.parametrize("experiment", [False, True])
+def test_notebook_navigation_matches_other_automl_templates(experiment):
+    """Keep the main sections and the contents links in execution order."""
+    suffix = "_experiment_notebook.ipynb" if experiment else "_notebook.ipynb"
+    references = ("tabular", "timeseries") if experiment else ("classification", "regression", "timeseries")
+
+    def markdown(name):
+        return "\n".join(
+            "".join(cell["source"]) for cell in _template_cells(name + suffix) if cell["cell_type"] == "markdown"
+        )
+
+    source = markdown("multimodal")
+    anchors = re.findall(r'<a id="([^"]+)"></a>', source)
+    assert re.findall(r"\]\(#([^)]+)\)", source) == anchors
+    pattern = r'<a id="([^"]+)"></a>\n## '
+    for reference in references:
+        assert re.findall(pattern, source) == re.findall(pattern, markdown(reference))
+        if experiment:
+            assert re.findall(r"^### .+$", source, re.MULTILINE) == re.findall(
+                r"^### .+$", markdown(reference), re.MULTILINE
+            )
 
 
 @pytest.mark.parametrize("include_unsafe_key", [False, True])
@@ -44,7 +68,8 @@ def test_predictor_notebook_downloads_the_selected_model(tmp_path, monkeypatch, 
         "run_id": "run",
         "model_name": "efficientnet_b0",
     }
-    download = _code_cells("multimodal_notebook.ipynb")["download-model"]
+    cells = _template_cells("multimodal_notebook.ipynb")
+    download = "".join(next(cell["source"] for cell in cells if cell["id"] == "download-model"))
 
     if include_unsafe_key:
         with pytest.raises(ValueError, match="Unsafe model artifact key"):
@@ -63,7 +88,8 @@ def test_predictor_notebook_downloads_the_selected_model(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("use_local_package", [False, True])
-def test_experiment_notebook_submits_and_reads_leaderboard(tmp_path, monkeypatch, use_local_package):
+@pytest.mark.parametrize("source_run_id", ["", "original"])
+def test_experiment_notebook_submits_and_reads_leaderboard(tmp_path, monkeypatch, use_local_package, source_run_id):
     """Submit edited inputs through either KFP entry point and fetch the MultiModal leaderboard."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AWS_S3_ENDPOINT", "https://s3.example.test")
@@ -75,7 +101,30 @@ def test_experiment_notebook_submits_and_reads_leaderboard(tmp_path, monkeypatch
         SimpleNamespace(pipeline_version_id="version", display_name="v1", created_at="2026-12-22")
     ]
     client.run_pipeline.return_value.run_id = client.create_run_from_pipeline_package.return_value.run_id = "new-run"
-    client.get_run.return_value = SimpleNamespace(state="SUCCEEDED", runtime_config=None)
+    monkeypatch.setenv("KF_PIPELINES_ENDPOINT", "https://pipelines.example.test")
+    monkeypatch.setenv("KFP_NAMESPACE", "project")
+    monkeypatch.setenv("KFP_TOKEN", "test-token")
+    monkeypatch.setitem(sys.modules, "kfp", SimpleNamespace(Client=Mock(return_value=client)))
+    root = "s3://pipeline-artifacts/custom-prefix"
+    data = {
+        "train_data_secret_name": "data-connection",
+        "train_data_bucket_name": "training-data",
+        "train_data_file_key": "images/train.csv",
+    }
+    params = {"image_columns": ["image_path"], "label_column": "category", "task_type": "binary"}
+    holdout = {"test_data_bucket_name": "test-data", "test_data_file_key": "images/test.csv"}
+    reset_holdout = source_run_id and use_local_package
+    source = SimpleNamespace(
+        display_name="original",
+        experiment_id="original-experiment",
+        service_account="runner",
+        pipeline_version_reference=SimpleNamespace(pipeline_id="pipeline", pipeline_version_id="original-version"),
+        runtime_config=SimpleNamespace(
+            parameters={**data, **params, **holdout, "eval_metric": "accuracy"}, pipeline_root=root
+        ),
+    )
+    completed = SimpleNamespace(state="SUCCEEDED", runtime_config=None)
+    client.get_run.side_effect = {"original": source, "new-run": completed}.__getitem__
 
     artifact_pipeline_name = "autogluon-multimodal-training-pipeline"
     prefix = f"custom-prefix/{artifact_pipeline_name}/new-run/"
@@ -90,45 +139,80 @@ def test_experiment_notebook_submits_and_reads_leaderboard(tmp_path, monkeypatch
 
     local_package = tmp_path / "pipeline.yaml"
     local_package.touch()
-    settings = {
-        "os": os,
-        "Path": Path,
-        "datetime": datetime,
-        "timezone": timezone,
-        "client": client,
-        "pipeline_server": "https://pipelines.example.test",
-        "source_run": None,
-        "source_config": None,
-    }
-    cells = _code_cells("multimodal_experiment_notebook.ipynb")
-    exec(cells["source-run"].replace("<REPLACE_RUN_ID>", '""'), settings)
-    settings.update(
-        pipeline_name="automl-mm",
-        pipeline_package=str(local_package) if use_local_package else "",
-        namespace="project",
-        kfp_ui_base_url="https://pipelines.example.test",
-        artifact_root="s3://pipeline-artifacts/custom-prefix",
-        source_arguments={
-            "train_data_secret_name": "data-connection",
-            "train_data_bucket_name": "training-data",
-            "train_data_file_key": "images/train.csv",
-            "image_columns": ["image_path"],
-            "label_column": "category",
-            "task_type": "binary",
-        },
+    path = write_experiment_notebook(
+        output_dir=tmp_path, kind="multimodal", replacements={"<REPLACE_RUN_ID>": json.dumps(source_run_id)}
     )
-    for cell_id in ("training-data-settings", "pipeline-settings", "discover"):
-        exec(cells[cell_id], settings)
-    settings.update(eval_metric="f1_macro", positive_class="circle")
-    for cell_id in ("preflight-checks", "submit-run", "poll-run-status", "download-artifacts", "show-leaderboard"):
-        exec(cells[cell_id], settings)
+    notebook = json.loads(path.read_text())
+    settings = {}
+    for cell in notebook["cells"]:
+        if cell["cell_type"] != "code" or cell["id"] == "install-dependencies":
+            continue
+        exec("".join(cell["source"]), settings)
+        if cell["id"] == "source-run":
+            settings.update(pipeline_package=str(local_package) if use_local_package else "", experiment_name="")
+            if not source_run_id:
+                settings["artifact_root"] = root
+        elif cell["id"] == "training-data-settings":
+            if not source_run_id:
+                settings["training_data"].update(data)
+            elif reset_holdout:
+                settings["training_data"].update(test_data_bucket_name="", test_data_file_key="")
+        elif cell["id"] == "pipeline-settings":
+            if not source_run_id:
+                settings["pipeline_parameters"].update(params)
+            settings["pipeline_parameters"].update(eval_metric="f1_macro", positive_class="circle")
 
     call = client.create_run_from_pipeline_package if use_local_package else client.run_pipeline
     call.assert_called_once()
     arguments = call.call_args.kwargs["arguments" if use_local_package else "params"]
+    assert call.call_args.kwargs["pipeline_root"] == root
+    if not use_local_package:
+        assert call.call_args.kwargs["version_id"] == ("original-version" if source_run_id else "version")
+    if source_run_id:
+        assert call.call_args.kwargs["experiment_id"] == "original-experiment"
+        assert call.call_args.kwargs["service_account"] == "runner"
+    for key, value in holdout.items():
+        if source_run_id and not reset_holdout:
+            assert arguments[key] == value
+        else:
+            assert key not in arguments
     assert arguments["image_columns"] == ["image_path"]
     assert arguments["positive_class"] == "circle"
     assert arguments["eval_metric"] == "f1_macro"
     paginator.paginate.assert_called_once_with(Bucket="pipeline-artifacts", Prefix=prefix)
     assert s3.download_file.call_args.args[:2] == ("pipeline-artifacts", leaderboard_key)
     display.assert_called_with("<table>leaderboard</table>")
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"test_data_bucket_name": "test-data"}, "both optional holdout fields"),
+        ({"train_data_file_key": "images/../train.csv"}, "relative CSV manifest"),
+        ({"eval_metric": "accuracy"}, "root_mean_squared_error"),
+        ({"positive_class": "circle"}, "only for binary"),
+        ({"image_columns": ["target"]}, "distinct from label_column"),
+    ],
+)
+def test_preflight_rejects_incompatible_run_settings(monkeypatch, overrides, message):
+    """Validate edited settings against the image loader and trainer before accessing S3."""
+    cells = _template_cells("multimodal_experiment_notebook.ipynb")
+    settings = {
+        "source_run_id": "original",
+        "source_arguments": {
+            "train_data_secret_name": "data-connection",
+            "train_data_bucket_name": "training-data",
+            "train_data_file_key": "images/train.csv",
+            "image_columns": ["image_path"],
+            "label_column": "target",
+            "task_type": "regression",
+            **overrides,
+        },
+    }
+    boto3 = Mock()
+    monkeypatch.setitem(sys.modules, "boto3", boto3)
+    with pytest.raises(ValueError, match=message):
+        for cell in cells:
+            if cell["id"] in {"training-data-settings", "pipeline-settings", "preflight-checks"}:
+                exec("".join(cell["source"]), settings)
+    boto3.client.assert_not_called()

@@ -199,7 +199,8 @@ def write_experiment_notebook(
         notebook = json.load(f)
 
     notebook = replace_placeholder_in_notebook(notebook, replacements)
-    if not include_user_test_data:
+    # MultiModal resolves optional test inputs from the source run at notebook execution time.
+    if kind != "multimodal" and not include_user_test_data:
         notebook = _strip_user_test_data_from_notebook(notebook)
     if kind == "tabular" and replacements.get("<REPLACE_POSITIVE_CLASS>") == _py_str(""):
         notebook = _strip_empty_positive_class_from_notebook(notebook)
