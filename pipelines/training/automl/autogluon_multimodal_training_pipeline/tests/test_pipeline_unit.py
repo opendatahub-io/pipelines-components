@@ -1,32 +1,29 @@
 """Check the GPU, Secret, and artifact bindings in compiled AutoMM specs."""
 
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from kfp.compiler import Compiler
 from kfp.dsl import WORKSPACE_PATH_PLACEHOLDER
+from kfp_components.utils.consts import AUTOML_MULTIMODAL_IMAGE
 
 from .. import autogluon_multimodal_training_pipeline, create_autogluon_multimodal_training_pipeline
 
 
 @pytest.mark.parametrize("use_gpu", [True, False])
-@pytest.mark.parametrize("image_mode", ["default", "mirror", "prebuilt"])
-def test_compiled_prototype(tmp_path, use_gpu, image_mode):
+@pytest.mark.parametrize("runtime_image", [None, "quay.io/example/automm:dev"])
+def test_compiled_pipeline(tmp_path, use_gpu, runtime_image):
     """Keep credentials on the loader and request a GPU only for the GPU profile."""
     import yaml
 
-    image = "quay.io/example/automm:prototype"
     output = tmp_path / "pipeline.yaml"
-    options = {
-        "default": {},
-        "mirror": {"trainer_image": image},
-        "prebuilt": {"runtime_image": image},
-    }[image_mode]
     pipeline = (
         autogluon_multimodal_training_pipeline
-        if use_gpu and image_mode == "default"
-        else create_autogluon_multimodal_training_pipeline(use_gpu=use_gpu, **options)
+        if use_gpu and runtime_image is None
+        else create_autogluon_multimodal_training_pipeline(runtime_image, use_gpu=use_gpu)
     )
     Compiler().compile(pipeline, str(output))
     spec, platforms = yaml.safe_load_all(output.read_text())
@@ -60,52 +57,19 @@ def test_compiled_prototype(tmp_path, use_gpu, image_mode):
     assert stage_map_inputs["pipeline_id"]["runtimeValue"]["constant"] == "autogluon-multimodal-training-pipeline"
 
     executors = spec["deploymentSpec"]["executors"]
-    loader = executors["exec-multimodal-image-data-loader"]["container"]
-    loader_setup = tmp_path / "loader_setup.py"
-    loader_setup.write_text(
-        loader["command"][-1]
-        + """
-from pathlib import Path
-import component_status
-
-asset_file = Path(__KFP_EMBEDDED_ASSET_FILE)
-assert asset_file == Path(__KFP_EMBEDDED_ASSET_DIR) / "component_status.py"
-assert Path(component_status.__file__) == asset_file
-assert callable(component_status.ComponentStatusTracker)
-""",
-        encoding="utf-8",
-    )
-    subprocess.run([sys.executable, str(loader_setup)], check=True)
+    assert len(executors) == 3
+    for executor in executors.values():
+        container = executor["container"]
+        assert container["image"] == (runtime_image or AUTOML_MULTIMODAL_IMAGE)
+        assert "pip install" not in "".join(container["command"])
+        assert "__KFP_EMBEDDED_ASSET" not in "".join(container["command"])
+        assert "from kfp_components." in "".join(container["command"])
     trainer = executors["exec-autogluon-multimodal-models-training"]["container"]
     assert all(part.isascii() for part in trainer["command"])
-    publisher = executors["exec-publish-component-stage-map"]["container"]
-    assert "__KFP_EMBEDDED_ASSET_DIR" in trainer["command"][-1]
-    assert "__KFP_EMBEDDED_ASSET_FILE" in publisher["command"][-1]
-    if image_mode == "prebuilt":
-        assert loader["image"] == trainer["image"] == publisher["image"] == image
-        assert all("pip install" not in container["command"][2] for container in (loader, trainer, publisher))
-        assert {env["name"]: env["value"] for env in trainer["env"]} == {
-            "AUTOMM_CHECKPOINT_DIR": "/opt/automm/checkpoints",
-            "HF_HUB_OFFLINE": "1",
-        }
-    else:
-        assert loader["image"] == "registry.access.redhat.com/ubi9/python-312:latest"
-        assert publisher["image"] == loader["image"]
-        assert "kfp==2.16.1" in publisher["command"][2]
-        assert "boto3" in loader["command"][2]
-        assert "autogluon.multimodal" not in loader["command"][2]
-        expected_image = (
-            "docker.io/pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime" if image_mode == "default" else image
-        )
-        assert trainer["image"] == expected_image
-        assert "autogluon.multimodal==1.6.3" in trainer["command"][2]
-        assert "torch==2.10.0" in trainer["command"][2]
-        assert "torchvision==0.25.0" in trainer["command"][2]
-        assert {env["name"]: env["value"] for env in trainer["env"]} == {
-            "HOME": "/tmp",
-            "PIP_USER": "1",
-            "PIP_BREAK_SYSTEM_PACKAGES": "1",
-        }
+    assert {env["name"]: env["value"] for env in trainer["env"]} == {
+        "AUTOMM_CHECKPOINT_DIR": "/opt/automm/checkpoints",
+        "HF_HUB_OFFLINE": "1",
+    }
 
     accelerator = trainer["resources"].get("accelerator")
     if use_gpu:
@@ -120,3 +84,36 @@ assert callable(component_status.ComponentStatusTracker)
     assert kubernetes["deploymentSpec"]["executors"]["exec-multimodal-image-data-loader"]["secretAsEnv"][0][
         "secretNameParameter"
     ] == {"componentInputParameter": "train_data_secret_name"}
+
+
+def test_managed_compilation_uses_configured_image(tmp_path):
+    """Use the operator's image when the managed compiler imports the pipeline."""
+    import yaml
+
+    image = "quay.io/example/automm:managed"
+    test_path = Path(__file__).resolve()
+    pipeline_path = test_path.parents[1] / "pipeline.py"
+    repo_root = test_path.parents[5]
+    output_path = tmp_path / "managed-pipeline.yaml"
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from pathlib import Path
+
+from scripts.generate_managed_pipelines.generate_managed_pipelines import compile_managed_pipeline
+
+compile_managed_pipeline(pipeline_py=Path(sys.argv[1]), output_path=Path(sys.argv[2]), repo_root=Path.cwd())
+""",
+            str(pipeline_path),
+            str(output_path),
+        ],
+        cwd=repo_root,
+        env={**os.environ, "RELATED_IMAGE_ODH_AUTOML_MULTIMODAL_IMAGE": image},
+        check=True,
+    )
+    spec, _ = yaml.safe_load_all(output_path.read_text())
+    executors = spec["deploymentSpec"]["executors"]
+    assert {executor["container"]["image"] for executor in executors.values()} == {image}

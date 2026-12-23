@@ -2,6 +2,8 @@
 
 import importlib.metadata
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from time import time
@@ -10,8 +12,10 @@ from unittest.mock import Mock
 
 import pytest
 from kfp import dsl
+from kfp_components.components.training.automl.shared.experiment_notebook_utils import EXPERIMENT_NOTEBOOK_FILENAME
+from kfp_components.components.training.automl.shared.run_status import shared_automl_dir
 
-from ..component import EXPERIMENT_NOTEBOOK_TEMPLATE, autogluon_multimodal_models_training
+from ..component import autogluon_multimodal_models_training
 
 CHECKPOINT_LICENSES = {
     "mobilenetv3_small_100.lamb_in1k": "Apache-2.0",
@@ -22,6 +26,65 @@ CHECKPOINT_LICENSES = {
 
 class FakeTensor:
     """Expose the tensor type that SciPy checks when torch is loaded."""
+
+
+def test_executor_loads_packaged_checkpoint_manifest(tmp_path):
+    """The compiled trainer can read its manifest under the KFP executor."""
+    component_path = tmp_path / "ephemeral_component.py"
+    container = autogluon_multimodal_models_training.component_spec.implementation.container
+    component_path.write_text(
+        """
+import sys
+from types import ModuleType
+
+sys.modules["autogluon"] = ModuleType("autogluon")
+automm = sys.modules["autogluon.multimodal"] = ModuleType("autogluon.multimodal")
+automm.MultiModalPredictor = object
+torch = sys.modules["torch"] = ModuleType("torch")
+torch.Tensor = type("FakeTensor", (), {})
+"""
+        + container.command[-1],
+        encoding="utf-8",
+    )
+    checkpoint_dir = tmp_path / "checkpoints"
+    checkpoint_dir.mkdir()
+    executor_input = {
+        "inputs": {
+            "parameterValues": {
+                "split_manifest_path": "splits.json",
+                "workspace_path": str(tmp_path),
+                "use_gpu": False,
+            }
+        },
+        "outputs": {
+            "outputFile": str(tmp_path / "executor-output.json"),
+            "artifacts": {
+                name: {"artifacts": [{"uri": str(tmp_path / name)}]}
+                for name in ("models_artifact", "leaderboard", "component_status", "experiment_notebook")
+            },
+        },
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "kfp.dsl.executor_main",
+            "--component_module_path",
+            str(component_path),
+            "--function_to_execute",
+            "autogluon_multimodal_models_training",
+            "--executor_input",
+            json.dumps(executor_input),
+        ],
+        env={**os.environ, "_KFP_RUNTIME": "true", "AUTOMM_CHECKPOINT_DIR": str(checkpoint_dir)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    # An empty checkpoint directory stops after the manifest has been read.
+    checkpoint_file = checkpoint_dir / "mobilenetv3_small_100.lamb_in1k" / "config.json"
+    assert result.returncode != 0
+    assert f"Missing AutoMM image checkpoint file: {checkpoint_file}" in result.stderr, result.stderr
 
 
 @pytest.mark.parametrize(
@@ -38,7 +101,8 @@ class FakeTensor:
 )
 def test_experiment_notebook_validates_server_before_accessing_token(monkeypatch, pipeline_server, expected_host):
     """Validate the endpoint before reading credentials or starting a KFP client."""
-    notebook = json.loads(EXPERIMENT_NOTEBOOK_TEMPLATE.read_text(encoding="utf-8"))
+    template = shared_automl_dir() / "notebook_templates" / "multimodal_experiment_notebook.ipynb"
+    notebook = json.loads(template.read_text(encoding="utf-8"))
     source = "".join(next(cell["source"] for cell in notebook["cells"] if cell["id"] == "connect"))
     read_env = Mock(return_value=None)
     prompt = Mock(return_value="test-token")
@@ -60,6 +124,23 @@ def test_experiment_notebook_validates_server_before_accessing_token(monkeypatch
         read_env.assert_called_once_with("KFP_TOKEN")
         prompt.assert_called_once()
         client.assert_called_once_with(host=expected_host, namespace="test-project", existing_token="test-token")
+
+
+def _run_predictor_notebook(notebook, model_dir, monkeypatch):
+    """Run the generated cells in order from the packaged notebooks directory."""
+    monkeypatch.chdir(model_dir / "notebooks")
+    Path("example.jpg").touch()
+    displayed = []
+    monkeypatch.setitem(sys.modules, "IPython.display", SimpleNamespace(display=displayed.append))
+    monkeypatch.setenv("HF_HUB_OFFLINE", "0")
+    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "0")
+    namespace = {}
+    for cell in notebook["cells"]:
+        if cell["cell_type"] == "code" and cell["id"] != "setup-dependencies":
+            exec("".join(cell["source"]), namespace)
+    assert os.environ["HF_HUB_OFFLINE"] == os.environ["TRANSFORMERS_OFFLINE"] == "1"
+    assert namespace["score_df"].to_dict("list") == {"image": [str(Path("example.jpg").resolve())]}
+    return displayed
 
 
 @pytest.mark.parametrize(
@@ -135,6 +216,8 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
         def predict(self, data, *, as_pandas):
             assert list(data.columns) == ["image"]
             split = Path(data["image"].iloc[0]).stem.rsplit("-", 1)[0]
+            if split == "example":
+                return ["shoe"]
             assert split in {"selection", "holdout"}
             calls.append((split, self.backbone))
             if split == "holdout" and (
@@ -146,6 +229,8 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
 
         def predict_proba(self, data, *, as_pandas, as_multiclass):
             assert as_pandas and as_multiclass
+            if Path(data["image"].iloc[0]).name == "example.jpg":
+                return pd.DataFrame({"shoe": [0.9], "bag": [0.1]})
             assert all(Path(image).name.startswith("holdout-") for image in data["image"])
             return pd.DataFrame({"shoe": [0.1, 0.3], "bag": [0.9, 0.7]})
 
@@ -153,8 +238,9 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     automm.MultiModalPredictor = Predictor
     monkeypatch.setitem(sys.modules, "autogluon", ModuleType("autogluon"))
     monkeypatch.setitem(sys.modules, "autogluon.multimodal", automm)
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.10.0", Tensor=FakeTensor))
-    monkeypatch.setattr(importlib.metadata, "version", {"autogluon.multimodal": "1.6.3", "timm": "1.0.3"}.__getitem__)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.13.0a0", Tensor=FakeTensor))
+    versions = {"autogluon.multimodal": "1.6.3", "torch": "2.13.0", "timm": "1.0.3"}
+    monkeypatch.setattr(importlib.metadata, "version", versions.__getitem__)
 
     split_path = tmp_path / "splits.json"
     split_path.write_text(
@@ -220,6 +306,8 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     assert calls == expected_calls
 
     metadata = json.loads((Path(result) / "model.json").read_text())
+    assert metadata["torch_version"] == "2.13.0a0"
+    assert metadata["torch_distribution_version"] == "2.13.0"
     assert metadata["eval_metric"]["split"] == "selection"
     assert metadata["eval_metric"]["name"] == (ranking_metric or "accuracy")
     assert metadata["class_order"] == ["bag", "shoe"]
@@ -228,7 +316,7 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
     assert metadata["location"] == {
         "model_directory": winner,
         "predictor": f"{winner}/predictor",
-        "notebook": f"{winner}/notebooks/automl_multimodal_predictor_notebook.ipynb",
+        "notebook": f"{winner}/notebooks/automl_predictor_notebook.ipynb",
         "metrics": f"{winner}/metrics",
     }
     results = Path(result) / "metrics"
@@ -300,13 +388,26 @@ def test_curated_sweep_ranks_on_selection_and_preserves_completed_models(
         assert second["holdout_accuracy"] > first["holdout_accuracy"]
     assert html.count('class="uri-link"') == 2 * len(ranked)
     notebook = json.loads(Path(first["notebook"]).read_text())
-    assert "MultiModalPredictor.load" in "".join(notebook["cells"][-1]["source"])
-    assert "classification_report.json" in "".join(notebook["cells"][2]["source"])
+    model_settings = next(cell for cell in notebook["cells"] if cell["id"] == "model-settings")
+    assert f'model_uri = "{result}"\n' in model_settings["source"]
+    load_cell = next(cell for cell in notebook["cells"] if cell["id"] == "load-model")
+    assert "MultiModalPredictor.load" in "".join(load_cell["source"])
+    holdout_cell = next(cell for cell in notebook["cells"] if cell["id"] == "holdout-results")
+    assert "classification_report.json" in "".join(holdout_cell["source"])
     assert "bag.png" not in json.dumps(notebook)
+    from matplotlib import pyplot as plt
+
+    monkeypatch.setattr(plt, "show", lambda: plt.close())
+    displayed = _run_predictor_notebook(notebook, Path(result), monkeypatch)
+    assert displayed[-2].index.name == "Actual"
+    assert displayed[-2].columns.name == "Predicted"
+    assert displayed[-1].to_dict("list") == {"shoe": [0.9], "bag": [0.1]}
     assert json.loads(model.metadata["model_names"])[0] == winner
     assert model.metadata["context"]["models"][0] == metadata
-    experiment_doc = json.loads((Path(experiment.path) / "automl_multimodal_experiment_notebook.ipynb").read_text())
-    assert experiment_doc["cells"][1]["source"][0] == "source_run_id = 'source-run-id'\n"
+    experiment_doc = json.loads((Path(experiment.path) / EXPERIMENT_NOTEBOOK_FILENAME).read_text())
+    source_run = next(cell for cell in experiment_doc["cells"] if cell["id"] == "source-run")
+    assert source_run["source"][0] == 'source_run_id = "source-run-id"\n'
+    assert experiment.metadata["display_name"] == "automl_experiment_notebook"
 
     status = json.loads((Path(component_status.path) / "component_status.json").read_text())
     assert [(stage["id"], stage["status"]["state"]) for stage in status["stages"]] == [
@@ -387,7 +488,8 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     monkeypatch.setitem(sys.modules, "autogluon", ModuleType("autogluon"))
     monkeypatch.setitem(sys.modules, "autogluon.multimodal", automm)
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(__version__="2.10.0", Tensor=FakeTensor))
-    monkeypatch.setattr(importlib.metadata, "version", {"autogluon.multimodal": "1.6.3", "timm": "1.0.3"}.__getitem__)
+    versions = {"autogluon.multimodal": "1.6.3", "torch": "2.10.0", "timm": "1.0.3"}
+    monkeypatch.setattr(importlib.metadata, "version", versions.__getitem__)
 
     split_path = tmp_path / "splits.json"
     split_path.write_text(
@@ -478,16 +580,7 @@ def test_regression_ranks_by_lower_error_and_exports_numeric_scores(
     assert html.count("data:image/png;base64,") == 2
 
     notebook = json.loads((Path(model.path) / metadata["location"]["notebook"]).read_text())
-    displayed = []
-    image_file = tmp_path / "example.jpg"
-    image_file.touch()
-    namespace = {
-        "json": json,
-        "model_dir": model_dir,
-        "metadata": metadata,
-        "image_file": image_file,
-        "display": displayed.append,
-    }
-    for cell in notebook["cells"][2:]:
-        exec("".join(cell["source"]), namespace)
-    assert len(displayed) == 1
+    displayed = _run_predictor_notebook(notebook, model_dir, monkeypatch)
+    assert len(displayed) == 2
+    assert displayed[0]["split"].item() == "selection"
+    assert "Holdout score" in displayed[1]

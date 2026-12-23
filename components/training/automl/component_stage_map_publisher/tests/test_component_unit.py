@@ -60,13 +60,9 @@ class TestPublishComponentStageMap:
         assert document["mlflow"] == {"tracking_enabled": False}
         assert component_stage_map_artifact.metadata["mlflow_tracking_enabled"] == "False"
 
-    def test_embedded_multimodal_map_uses_its_own_config(self, component_stage_map_artifact, monkeypatch):
-        """Publish the compiled map without relying on a copy in the runtime image."""
-        from kfp_components.components.training.automl.shared.run_status import resolve_templates_dir
-
+    def test_multimodal_map_uses_its_own_config(self, component_stage_map_artifact, monkeypatch):
+        """Publish the packaged MultiModal map and honor its MLflow configuration."""
         pipeline_id = "autogluon-multimodal-training-pipeline"
-        path = resolve_templates_dir() / "pipelines" / f"{pipeline_id}.json"
-        monkeypatch.setitem(publish_component_stage_map.python_func.__globals__, "__KFP_EMBEDDED_ASSET_FILE", str(path))
         monkeypatch.setenv("KFP_MLFLOW_CONFIG", '{"endpoint": "https://mlflow.example.com"}')
         publish_component_stage_map.python_func(
             pipeline_id=pipeline_id, run_id="run-automm", component_stage_map=component_stage_map_artifact

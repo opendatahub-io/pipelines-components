@@ -1,20 +1,12 @@
 """Stage and split an S3 image prediction dataset."""
 
 from kfp import dsl
-from kfp_components.components.training.automl.shared import component_status as status_module
-from kfp_components.components.training.automl.shared.user_test_data import (
-    resolve_s3_env_credentials,
-    validate_s3_env_credentials,
-)
-
-LOADER_BASE_IMAGE = "registry.access.redhat.com/ubi9/python-312:latest"
+from kfp_components.utils.consts import AUTOML_MULTIMODAL_IMAGE
 
 
 @dsl.component(
-    base_image=LOADER_BASE_IMAGE,
-    packages_to_install=["kfp==2.16.1", "boto3", "Pillow"],
-    additional_funcs=[resolve_s3_env_credentials, validate_s3_env_credentials],
-    embedded_artifact_path=status_module.__file__,
+    base_image=AUTOML_MULTIMODAL_IMAGE,
+    install_kfp_package=False,
 )
 def multimodal_image_data_loader(
     bucket_name: str,
@@ -61,12 +53,12 @@ def multimodal_image_data_loader(
 
     import boto3
     from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError, SSLError
+    from kfp_components.components.training.automl.shared.component_status import ComponentStatusTracker
+    from kfp_components.components.training.automl.shared.user_test_data import (
+        resolve_s3_env_credentials,
+        validate_s3_env_credentials,
+    )
     from PIL import Image
-
-    if "__KFP_EMBEDDED_ASSET_DIR" in globals():
-        from component_status import ComponentStatusTracker
-    else:
-        from kfp_components.components.training.automl.shared.component_status import ComponentStatusTracker
 
     logging.basicConfig()
     logging.getLogger(ComponentStatusTracker.__module__).setLevel(logging.INFO)
