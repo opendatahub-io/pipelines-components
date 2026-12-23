@@ -87,6 +87,35 @@ def test_predictor_notebook_downloads_the_selected_model(tmp_path, monkeypatch, 
     assert s3_client.call_args.kwargs["verify"] == "/path/to/workbench-ca.crt"
 
 
+@pytest.mark.parametrize("use_source_run", [False, True])
+def test_experiment_version_outside_first_page(monkeypatch, use_source_run):
+    """Accept an older version only when it belongs to the selected pipeline."""
+    monkeypatch.setitem(sys.modules, "IPython.display", SimpleNamespace(display=Mock()))
+    client = Mock()
+    client.list_pipelines.return_value.pipelines = [SimpleNamespace(pipeline_id="pipeline")]
+    client.list_pipeline_versions.return_value.pipeline_versions = [
+        SimpleNamespace(pipeline_version_id=str(i), display_name=f"v{i}", created_at=None) for i in range(51, 1, -1)
+    ]
+    version = SimpleNamespace(pipeline_id="pipeline", pipeline_version_id="1")
+    client.get_pipeline_version.return_value = version
+    settings = {
+        "client": client,
+        "pipeline_name": "automl-mm",
+        "pipeline_package": "",
+        "pipeline_version_id": "1",
+        "source_run": SimpleNamespace(pipeline_version_reference=version) if use_source_run else None,
+    }
+    cells = _template_cells("multimodal_experiment_notebook.ipynb")
+    discover = "".join(next(cell["source"] for cell in cells if cell["id"] == "discover"))
+    exec(discover, settings)
+    assert settings["selected_version_id"] == "1"
+    client.get_pipeline_version.assert_called_once_with(pipeline_id="pipeline", pipeline_version_id="1")
+
+    client.get_pipeline_version.return_value = SimpleNamespace(pipeline_id="other", pipeline_version_id="1")
+    with pytest.raises(ValueError, match="does not belong"):
+        exec(discover, settings)
+
+
 @pytest.mark.parametrize("use_local_package", [False, True])
 @pytest.mark.parametrize("source_run_id", ["", "original"])
 def test_experiment_notebook_submits_and_reads_leaderboard(tmp_path, monkeypatch, use_local_package, source_run_id):
