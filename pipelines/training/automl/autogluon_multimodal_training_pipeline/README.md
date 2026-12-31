@@ -117,7 +117,8 @@ docker build --platform linux/amd64 \
   -t "$AUTOMM_IMAGE" .
 docker push "$AUTOMM_IMAGE"
 export RELATED_IMAGE_ODH_AUTOML_MULTIMODAL_IMAGE="$AUTOMM_IMAGE"
-uv run python pipelines/training/automl/autogluon_multimodal_training_pipeline/pipeline.py
+uv run --with 'kfp==2.17.0' --with 'kfp-kubernetes==2.17.0' \
+  python pipelines/training/automl/autogluon_multimodal_training_pipeline/pipeline.py
 ```
 
 The compiler writes `pipeline.yaml` alongside `pipeline.py`. Pass `--output` to
@@ -142,10 +143,12 @@ configured prebuilt image and the trainer loads the packaged weights with
 `HF_HUB_OFFLINE=1`. Training requests one NVIDIA GPU by default. Compile with
 `--cpu` to run a small development test without requesting a GPU.
 
-Compiling without a prebuilt image configured uses the connected prototype. Its trainer installs
-dependencies at startup and resolves the model names through TIMM. Use
-`--trainer-image` to point that prototype to a cluster-accessible mirror of
-its PyTorch base.
+The default image is `quay.io/opendatahub/odh-automl-multimodal:odh-stable`. Set
+`RELATED_IMAGE_ODH_AUTOML_MULTIMODAL_IMAGE` to use a published test image while
+the default image is being set up. The override applies when the pipeline is
+compiled from the command line or imported by the managed pipeline compiler.
+Use an image built from the same code revision so its installed package provides
+the templates and helpers required by the pipeline.
 
 Upload `pipeline.yaml` from the MultiModal pipeline directory and supply the Secret name,
 bucket, manifest key, and the column names. For the example manifest, set
@@ -204,14 +207,16 @@ evaluation, ranking, holdout evaluation, and publishing.
 
 ### Score an image in a notebook
 
-Copy the full model directory from a trusted pipeline run's `model_uri` into an
-environment with the same AutoMM and PyTorch versions. Open the generated
-`notebooks/automl_multimodal_predictor_notebook.ipynb` in that directory.
-Provide a local JPEG or PNG and execute the notebook in a fresh kernel. To verify
-offline inference, make the model directory and image available locally before
-blocking network access. The notebook displays the saved holdout scores and loads
-the predictor to score the image. For classification, it also shows per-class
-diagnostics and probabilities.
+Open `notebooks/automl_predictor_notebook.ipynb` for a backbone from a trusted
+pipeline run and provide a local JPEG or PNG. The notebook can download the model
+through the workbench's S3 connection and install AutoMM and its dependencies from
+the RHAI CPU index in a Linux Python 3.12 kernel. For models trained with other
+package versions, prepare a kernel using the versions in `model.json` and skip
+the installation cell. For offline inference, also set `local_model_dir` to your
+downloaded model directory.
+The notebook displays selection and holdout scores. For classification, it also
+shows per-class diagnostics, available ROC and precision–recall curves, and
+prediction probabilities.
 
 The model contains the standalone predictor under `predictor/`, its input schema
 in `model.json`, and the selection and holdout evaluation
@@ -221,8 +226,9 @@ for confusion matrices, per-class metrics, and ROC and precision–recall curves
 
 ### Reproduce a run
 
-Open `automl_multimodal_experiment_notebook.ipynb` from the
+Open `automl_experiment_notebook.ipynb` from the
 `experiment_notebook` artifact. Configure the pipeline-server URL and project.
-The notebook uses the source run ID to retrieve the original inputs and pipeline
-version. For a run submitted directly from a local package, provide its compiled
-YAML. The final cell submits a new run.
+Use the source run to prefill the editable training settings, or clear its ID
+to configure a fresh run. Choose an uploaded pipeline version or set the path
+to a compiled YAML. Attach the artifact S3 connection to run the preflight
+checks, submit and monitor the run, and download the HTML leaderboard.
