@@ -229,7 +229,8 @@ class TestModelsPreSelectorBehaviour:
 
         mocks.ModelsPreSelector.return_value.evaluate_patterns.assert_called_once()
 
-    def test_preset_validation_rejects_invalid(self, tmp_path):
+    @pytest.mark.parametrize("preset", ["invalid", "", " ", " speed ", None, 0])
+    def test_preset_validation_rejects_invalid(self, tmp_path, preset):
         """An invalid preset raises before any report work."""
         mocks = _make_ai4rag_mocks()
         report_in, extracted_text, test_data, report_out = _artifacts(tmp_path, n_foundation=2, n_embedding=1)
@@ -241,5 +242,5 @@ class TestModelsPreSelectorBehaviour:
                     extracted_text=extracted_text,
                     test_data=test_data,
                     search_space_mps_report=report_out,
-                    preset="invalid",
+                    preset=preset,
                 )

@@ -196,8 +196,9 @@ class TestSearchSpacePreparationUnitTests:
         sig = inspect.signature(search_space_preparation.python_func)
         assert sig.parameters["component_status"].default is None
 
+    @pytest.mark.parametrize("preset", ["invalid", "", " ", " speed ", None, 0])
     @mock.patch.dict("os.environ", MOCKED_ENV_VARIABLES, clear=True)
-    def test_preset_validation_rejects_invalid(self, tmp_path):
+    def test_preset_validation_rejects_invalid(self, tmp_path, preset):
         """Invalid preset raises ValueError."""
         m = _make_ai4rag_mocks()
 
@@ -213,7 +214,7 @@ class TestSearchSpacePreparationUnitTests:
                     search_space_report=report,
                     embedding_models=["embed-1"],
                     generation_models=["gen-1"],
-                    preset="invalid",
+                    preset=preset,
                 )
 
     @pytest.mark.parametrize(

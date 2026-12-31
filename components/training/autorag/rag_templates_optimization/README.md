@@ -8,7 +8,11 @@ RAG Templates Optimization component.
 
 Runs search-space construction, evaluator setup, and the optimization experiment directly against ``ai4rag`` primitives (``AI4RAGSearchSpace``, ``AI4RAGExperiment``, and the ``ragas``/``unitxt`` evaluators), since ``ai4rag`` no longer ships a single orchestration entry point for this flow.
 
-Generated indexing specs forward ``settings.generation.language.code`` as ``ocr_lang`` so production extraction uses the optimization run's OCR language.
+Generated indexing specs pass ``settings.generation.language.code`` as ``ocr_lang`` for production extraction.
+
+Generated ``pattern.json`` indexing specs list ``gpu_acceleration`` in ``overrides_allowed``.
+
+Use an indexing pipeline that supports ``gpu_acceleration``; older pipelines and strict validators may reject it.
 
 Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also included in artifact metadata. Ranking uses the emitted optimization mean before HTML formatting, which may already be rounded to four decimal places.
 
@@ -38,6 +42,7 @@ Each ``pattern.json`` includes a top-level integer ``rank`` (1 = best), also inc
 | `model_bindings` | `dsl.InputPath(dsl.Artifact)` | `None` | Endpoint URLs, Secret names, and candidate model IDs recorded by search-space preparation. Direct runs compare the mounted models against this artifact before restoring the search space. |
 | `embedding_model_secret_name` | `str` | `""` | Direct embedding Secret selected for the run. |
 | `generation_model_secret_name` | `str` | `""` | Direct generation Secret selected for the run. |
+| `gpu_acceleration` | `bool` | `False` | Whether optimization used GPU extraction. Saved as the default in each generated ``pattern.json`` indexing pipeline spec. |
 
 ## Usage Examples 🧪
 
@@ -106,7 +111,7 @@ def example_pipeline(
   - Kubeflow:
     - Name: Pipelines, Version: >=2.15.2
   - External Services:
-    - Name: ai4rag, Version: ~=0.28.0
+    - Name: ai4rag, Version: ~=0.28.1
     - Name: MaaS, Version: >=1.0.0
     - Name: Milvus, Version: >=2.0.0
     - Name: PGVector, Version: >=0.5.0
@@ -115,7 +120,7 @@ def example_pipeline(
   - autorag
   - optimization
   - rag-patterns
-- **Last Verified**: 2026-12-11 00:00:00+00:00
+- **Last Verified**: 2026-11-30 00:00:00+00:00
 - **Owners**:
   - No Parent Owners: Yes
   - Approvers:

@@ -3,8 +3,8 @@
 accelerate==1.16.0 \
     --hash=sha256:7753d67f081ecc178e1301d5ab4775630b0d268187364332fdc9f76381e894c7
     # via docling-slim
-ai4rag==0.28.0 \
-    --hash=sha256:52c9bb042f49840f1940862e2358169b39f391086443e04c7d2a01f0bfe73d5d
+ai4rag==0.28.1 \
+    --hash=sha256:385338f3c13f81649fc9df989f449c606bf0cbc248e12474207da88bf1d3f282
     # via -r requirements.in
 aiohappyeyeballs==2.7.1 \
     --hash=sha256:3ddd31f65358734e85c9e47379e244ac6d618a5921801ccd3b8e4719e10f057e
@@ -619,11 +619,11 @@ olefile==0.47 \
 omegaconf==2.4.0 \
     --hash=sha256:24da735da87d714393ac1577fb3111bb5da201f8c884cf14523cdbdeeb8fbf0b
     # via rapidocr
-onnxruntime==1.25.1 \
-    --hash=sha256:2d6128d5267f12500e5c63ff2831d78fdc0a40c43b7d8070aff4bfcb03f996c1 \
-    --hash=sha256:5216954dd879e415fb5924697c8b5bdf31551149fe8b892ad332b82e3102e29c \
-    --hash=sha256:597206c002be122a4d7c0fddf5ea216827ea738265ca090a3540db0ae04b94e5 \
-    --hash=sha256:b3c48a37f464d92afa26b42e46ce3f3dabe39aa75a8a79fbf7b1a06b1479a54b
+onnxruntime==1.32.0 \
+    --hash=sha256:0a9a1af9200c30d016315722916d4608270ac385d203f7591cc9d99547741534 \
+    --hash=sha256:24674a90dabc656e990f1c120502ffb2cac8dd4802cd6b4cc08c4c36c0db8fc8 \
+    --hash=sha256:85b6c4b1f6b6254be992a87a695c7ce467fada7e3024088b7f2aad53f9b9bd10 \
+    --hash=sha256:bbd8f9b2d473846eac3075146718e5578854d422395d5ffa80d25c4ea20c4723
     # via ai4rag
 openai==2.53.0 \
     --hash=sha256:4c63adac6ff3bfc05ba1e9bbcc055e2228956e50d434e7256366178bdbe20646
